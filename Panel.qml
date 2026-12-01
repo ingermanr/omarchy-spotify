@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 
 // Spotify bar widget + popup panel. Playback control goes through the official
@@ -73,8 +74,8 @@ Panel {
   property string searchQuery: ""
 
   // ---------- Colours / fonts ----------
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.4)
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
@@ -401,7 +402,12 @@ Panel {
   }
 
   // ---------- Bar button ----------
-  implicitWidth: button.implicitWidth
+  // Panel does not inherit BarWidget's layout helpers, so mirror them here.
+  // The widget is icon-only, so on a left/right bar it only needs to fill the
+  // bar's width; the icon slot keeps its height.
+  readonly property bool vertical: bar ? bar.vertical : false
+  readonly property int barSize: bar ? bar.barSize : Style.bar.sizeHorizontal
+  implicitWidth: root.vertical ? Math.max(root.barSize, button.implicitWidth) : button.implicitWidth
   implicitHeight: button.implicitHeight
 
   BarIconButton {
