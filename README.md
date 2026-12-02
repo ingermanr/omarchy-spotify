@@ -1,33 +1,21 @@
-# Spotify for Omarchy
+<h1 align="center">Spotify for Omarchy</h1>
 
-Bar widget for [Omarchy](https://omarchy.org/) Quattro that controls the
-official Spotify client and adds quick search from the bar.
+<p align="center">
+  Control the official Spotify client from the <a href="https://omarchy.org/">Omarchy</a> bar,
+  and search tracks, artists and playlists without leaving your desktop.
+</p>
 
-## What it does
+<p align="center">
+  <img alt="Omarchy Quattro" src="https://img.shields.io/badge/Omarchy-Quattro%204.x-1f2328">
+  <img alt="Plugin kind" src="https://img.shields.io/badge/kind-bar%20widget-1DB954">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
 
-- **Bar icon**: dimmed when Spotify is not running, normal when paused, bright
-  while playing.
-- **Left click**: launch Spotify when it is not running, otherwise open the
-  panel. **Right click**: toggle play/pause.
-- **Panel**: current track (title, artist, album), previous / play-pause /
-  next, a launch button, a track search box, a *Main artists* list with each
-  artist's most popular tracks, and a list of featured playlists.
-- **Playback control needs no account.** It goes through Mpris/D-Bus, so
-  play/pause/next/previous and the current track work out of the box.
-- **Search, artists and playlists** use the Spotify Web API and need
-  credentials.
-
-Everything runs through `bin/spotify-plugin`, a bash helper shipped inside this
-plugin. The QML resolves it relative to `Panel.qml`, so the plugin is
-self-contained and works wherever it is installed.
-
-## Requirements
-
-- Omarchy Quattro (4.x) with the `omarchy plugin` commands.
-- The official Spotify client installed as `spotify`, and running for playback
-  control.
-- `curl`, `jq`, `python3` and `gdbus` (part of glib2).
-- Spotify API credentials, only for search, main artists and playlists.
+<p align="center">
+  <img src="preview.png" alt="Spotify panel open from the Omarchy bar, showing the current track, playback controls, track search, main artists and playlists" width="349">
+  <br>
+  <sub>The panel before API credentials are set: playback already works, search and lists ask for credentials.</sub>
+</p>
 
 ## Install
 
@@ -35,31 +23,44 @@ self-contained and works wherever it is installed.
 omarchy plugin add https://github.com/ingermanr/omarchy-spotify --enable
 ```
 
-Validate the folder at any time:
+That is all you need for playback control. Add [API credentials](#spotify-api-credentials)
+later if you want search, artists and playlists.
 
-```bash
-omarchy plugin validate ~/.config/omarchy/plugins/io.github.ingermanr.spotify
-```
+## Features
 
-## Credentials
+| Feature | Needs credentials |
+| --- | --- |
+| Bar icon that reflects state: dimmed when Spotify is closed, normal when paused, bright while playing | No |
+| Left click launches Spotify or opens the panel; right click toggles play/pause | No |
+| Current track (title, artist, album) with previous, play/pause and next | No |
+| Track search from the panel | Yes |
+| *Main artists* list with each artist's most popular tracks | Yes |
+| Featured playlists | Yes |
 
-Search, main artists and playlists need a Client ID and Client Secret from
-<https://developer.spotify.com/dashboard>. Set them in the widget settings.
+Playback goes through MPRIS over D-Bus, so it works without a Spotify account
+or developer app. Search, artists and playlists use the Spotify Web API.
 
-> **These values are stored in plain text** in `~/.config/omarchy/shell.json`.
+## Requirements
+
+- Omarchy Quattro (4.x) with the `omarchy plugin` commands
+- The official Spotify client, installed as `spotify`
+- `curl`, `jq`, `python3` and `gdbus` (part of `glib2`)
+
+## Spotify API credentials
+
+1. Create an app at <https://developer.spotify.com/dashboard>.
+2. Copy its **Client ID** and **Client Secret**.
+3. Paste them into the widget settings (*Spotify Client ID* and *Spotify Client Secret*).
+
+> [!WARNING]
+> These values are stored in plain text in `~/.config/omarchy/shell.json`.
 > Use a dedicated Spotify app for this widget and do not reuse a secret you
-> also keep somewhere sensitive. Playback control keeps working with the
-> credential fields empty.
+> keep anywhere sensitive.
 
-The helper receives these values through its environment and never puts them
-on a command line: `curl` reads them from a config on stdin and the bundled
-Python reads them from its environment, so other local users cannot see them in
-`/proc/<pid>/cmdline`.
-
-A bearer token can be configured instead of the client credentials. A token
-created with the `user-modify-playback-state` scope is also what allows the
-panel to start playback; without it, *Play* opens the item in the Spotify
-client.
+Instead of a client ID and secret, you can set a bearer token in
+*Spotify Access Token*. A token with the `user-modify-playback-state` scope also
+lets the panel start playback directly; without it, *Play* opens the item in
+the Spotify client.
 
 ## Settings
 
@@ -69,58 +70,75 @@ client.
 | `favoriteArtists` | empty | Comma-separated artists for the *Main artists* list. Empty uses your personal top artists when a user token is configured. |
 | `spotifyClientId` | empty | Spotify app Client ID. |
 | `spotifyClientSecret` | empty | Spotify app Client Secret, stored in plain text. |
-| `spotifyAccessToken` | empty | Optional bearer token used directly instead of the client credentials flow. |
+| `spotifyAccessToken` | empty | Optional bearer token used instead of the client credentials flow. |
 
-## Removal
+## Security
 
-```bash
-omarchy plugin remove io.github.ingermanr.spotify
-```
+- Credentials reach the helper through its environment, never its command
+  line: `curl` reads them from a config on stdin and the bundled Python reads
+  them from its environment. Other local users cannot see them in
+  `/proc/<pid>/cmdline`.
+- API response bodies and search queries stay out of process arguments too.
+- `curl` ignores `~/.curlrc`, only speaks HTTPS, and never forwards the bearer
+  token to another origin on redirect.
+- Cached artist and track data is kept per account in your runtime directory
+  and clears on logout.
 
-Removal deletes the plugin folder. Cached artist and track data lives in your
-runtime directory and clears on logout.
+## Command-line helper
 
-## Helper commands
-
-The bundled helper can also be used from a shell:
+Everything runs through `bin/spotify-plugin`, a bash helper shipped inside the
+plugin. The QML resolves it relative to `Panel.qml`, so the plugin is
+self-contained. You can also call it from a shell:
 
 ```bash
 ~/.config/omarchy/plugins/io.github.ingermanr.spotify/bin/spotify-plugin status
 ```
 
-```
-status                    JSON: running/playing/title/artist/album
-play-pause | next | previous | play | pause
-launch                    start Spotify if it is not running
-search <query>            search tracks
-search -                  search tracks, reading the query from stdin
-playlists                 featured playlists
-artists                   main artists (favourites or top artists)
-top-tracks <artist_id>    an artist's most popular tracks
-play-uri <uri>            play a context or track
-play-tracks <uri>...      queue several tracks
-play-artist-top <id>      play an artist's popular tracks
-open-uri <uri>            open a URI in the client
+| Command | Description |
+| --- | --- |
+| `status` | JSON with running, playing, title, artist and album |
+| `play-pause` · `play` · `pause` · `next` · `previous` | Playback control |
+| `launch` | Start Spotify if it is not running |
+| `search <query>` | Search tracks (`search -` reads the query from stdin) |
+| `playlists` | Featured playlists |
+| `artists` | Main artists (favourites or top artists) |
+| `top-tracks <artist_id>` | An artist's most popular tracks |
+| `play-uri <uri>` | Play a context or track |
+| `play-tracks <uri>...` | Queue several tracks |
+| `play-artist-top <id>` | Play an artist's popular tracks |
+| `open-uri <uri>` | Open a URI in the client |
+
+## Development
+
+Validate the installed plugin:
+
+```bash
+omarchy plugin validate ~/.config/omarchy/plugins/io.github.ingermanr.spotify
 ```
 
-## Tests
+Run the tests:
 
 ```bash
 for t in tests/*-*.sh; do "$t"; done
 ```
 
-The tests run the helper with `curl` and `python3` shims and a fake HTTPS
+The tests run the helper against `curl` and `python3` shims and a fake HTTPS
 handler, so they make no network requests.
 
-- `tests/secrets-not-in-argv.sh` fails if a credential, an API response body
-  or a search query reaches a process argument, so nothing private is visible
-  in `/proc/<pid>/cmdline`.
-- `tests/credentials-stay-on-origin.sh` fails if `curl` can load `~/.curlrc`
-  or use anything but HTTPS, or if a redirect sends the bearer token to
-  another origin.
-- `tests/cache-per-account.sh` fails if switching or clearing the credentials
-  still shows the previous account's top artists or top tracks.
+| Test | Fails when |
+| --- | --- |
+| `tests/secrets-not-in-argv.sh` | A credential, API response body or search query reaches a process argument |
+| `tests/credentials-stay-on-origin.sh` | `curl` loads `~/.curlrc`, uses anything but HTTPS, or a redirect sends the token to another origin |
+| `tests/cache-per-account.sh` | Switching or clearing credentials still shows the previous account's top artists or tracks |
+
+## Uninstall
+
+```bash
+omarchy plugin remove io.github.ingermanr.spotify
+```
+
+This deletes the plugin folder. Cached data clears on logout.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE)
