@@ -36,9 +36,11 @@ expect "title still reported" title "Song T"
 expect "artist still reported" artist "Artist A"
 expect "album still reported" album "Album B"
 
-fake_gdbus "file:///etc/passwd"
-run "$HELPER" status
-expect "non-https art is dropped" art ""
+for bad in "file:///etc/passwd" "http://i.scdn.co/image/abc" "data:image/png;base64,AAAA"; do
+  fake_gdbus "$bad"
+  run "$HELPER" status
+  expect "non-https art is dropped ($bad)" art ""
+done
 
 fake_gdbus ""
 run "$HELPER" status
