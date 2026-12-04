@@ -7,7 +7,7 @@
 # without Spotify running, but need API credentials.
 #
 # Commands:
-#   status          JSON with running/playing/title/artist/album
+#   status          JSON with running/playing/title/artist/album/art
 #   play-pause | next | previous | play | pause   D-Bus action
 #   launch          Start Spotify if not running
 #   search <query>  Search tracks via Spotify Web API (needs credentials)
@@ -62,7 +62,7 @@ dbus_call_action() {
     --method "$DBUS_IFACE.$action" >/dev/null 2>&1 || true
 }
 
-# Returns JSON: {running, playing, title, artist, album}
+# Returns JSON: {running, playing, title, artist, album, art}
 dbus_get_metadata() {
   python3 - <<'PY'
 import subprocess, json, re, sys
@@ -103,6 +103,10 @@ title = extract_str(metadata, "xesam:title")
 artists = extract_str_list(metadata, "xesam:artist")
 artist = ", ".join(artists) if artists else ""
 album = extract_str(metadata, "xesam:album")
+# Only remote https art: the panel must never load local files named by the player.
+art = extract_str(metadata, "mpris:artUrl")
+if not art.startswith("https://"):
+    art = ""
 playing = "Playing" in status
 
 print(json.dumps({
@@ -110,7 +114,8 @@ print(json.dumps({
     "playing": playing,
     "title": title,
     "artist": artist,
-    "album": album
+    "album": album,
+    "art": art
 }))
 PY
 }

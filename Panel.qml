@@ -29,6 +29,8 @@ Panel {
   readonly property string title: running ? (status.title || "") : ""
   readonly property string artist: running ? (status.artist || "") : ""
   readonly property string album: running ? (status.album || "") : ""
+  // Album art from MPRIS; the helper already drops anything that is not https.
+  readonly property string art: running && /^https:\/\//.test(status.art || "") ? status.art : ""
 
   // ---------- Settings ----------
   readonly property int refreshIntervalSec: {
@@ -452,21 +454,42 @@ Panel {
         // ---------- Hero ----------
         Item {
           width: parent.width
-          implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight)
+          implicitHeight: Math.max(heroArt.height, heroLabels.implicitHeight)
 
-          Text {
-            id: heroIcon
-            text: String.fromCodePoint(0xF04C7)   // md-spotify
-            color: root.playing ? root.foreground : root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.display
+          // Album art when available; the Spotify glyph otherwise or while loading.
+          Item {
+            id: heroArt
+            width: heroIcon.implicitHeight
+            height: heroIcon.implicitHeight
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
+
+            Text {
+              id: heroIcon
+              anchors.centerIn: parent
+              visible: heroCover.status !== Image.Ready
+              text: String.fromCodePoint(0xF04C7)   // md-spotify
+              color: root.playing ? root.foreground : root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.display
+            }
+
+            Image {
+              id: heroCover
+              anchors.fill: parent
+              source: root.art
+              visible: status === Image.Ready
+              asynchronous: true
+              fillMode: Image.PreserveAspectCrop
+              sourceSize.width: width * 2
+              sourceSize.height: height * 2
+              opacity: root.playing ? 1 : 0.6
+            }
           }
 
           Column {
             id: heroLabels
-            anchors.left: heroIcon.right
+            anchors.left: heroArt.right
             anchors.leftMargin: Style.space(14)
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
