@@ -33,7 +33,7 @@ later if you want search, artists and playlists.
 | Bar icon that reflects state: dimmed when Spotify is closed, normal when paused, bright while playing | No |
 | Left click launches Spotify or opens the panel; right click toggles play/pause; mouse wheel changes Spotify's volume | No |
 | Current track (title, artist, album, album art) with previous, play/pause and next | No |
-| Track search from the panel | Yes |
+| Track search from the panel (Enter searches, Esc clears the search) | Yes |
 | *Main artists* list with each artist's most popular tracks | Yes |
 | Featured playlists | Yes |
 

@@ -666,6 +666,17 @@ Panel {
               font.pixelSize: Style.font.bodySmall
               onAccepted: root.doSearch()
               onTextChanged: root.searchQuery = text
+              // First Escape clears the query and results; once empty, it
+              // falls through to the panel and closes it as usual.
+              Keys.onEscapePressed: function(event) {
+                if (text === "" && root.searchResults.length === 0) {
+                  event.accepted = false
+                  return
+                }
+                clear()
+                root.searchResults = []
+                event.accepted = true
+              }
             }
 
             Button {
