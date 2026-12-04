@@ -9,6 +9,7 @@
 # Commands:
 #   status          JSON with running/playing/title/artist/album/art
 #   play-pause | next | previous | play | pause   D-Bus action
+#   volume <delta>  Nudge the volume by delta points (-100..100), clamped to 0..100%
 #   launch          Start Spotify if not running
 #   search <query>  Search tracks via Spotify Web API (needs credentials)
 #   search -        Same, reading the query from the first line of stdin
@@ -60,6 +61,30 @@ dbus_call_action() {
   local action="$1"
   gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
     --method "$DBUS_IFACE.$action" >/dev/null 2>&1 || true
+}
+
+# dbus_nudge_volume <delta>: add delta percentage points to the MPRIS volume.
+# Quietly does nothing when Spotify is not running, like the other actions.
+dbus_nudge_volume() {
+  local delta="${1:-}"
+  if [[ ! "$delta" =~ ^-?(0|[1-9][0-9]{0,2})$ ]] || (( delta < -100 || delta > 100 )); then
+    echo "volume: delta must be an integer between -100 and 100" >&2
+    return 2
+  fi
+  local current
+  current=$(gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
+    --method org.freedesktop.DBus.Properties.Get "$DBUS_IFACE" Volume 2>/dev/null) || return 0
+  local next
+  next=$(python3 -c '
+import re, sys
+m = re.search(r"<([0-9.eE+-]+)>", sys.argv[1])
+if not m:
+    sys.exit(1)
+v = min(1.0, max(0.0, float(m.group(1)) + int(sys.argv[2]) / 100))
+print(round(v, 4))
+' "$current" "$delta") || return 0
+  gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
+    --method org.freedesktop.DBus.Properties.Set "$DBUS_IFACE" Volume "<$next>" >/dev/null 2>&1 || true
 }
 
 # Returns JSON: {running, playing, title, artist, album, art}
@@ -560,6 +585,9 @@ case "$cmd" in
     ;;
   pause)
     dbus_call_action Pause
+    ;;
+  volume)
+    dbus_nudge_volume "${1:-}"
     ;;
   launch)
     if ! is_running; then

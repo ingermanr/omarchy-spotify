@@ -31,8 +31,8 @@ later if you want search, artists and playlists.
 | Feature | Needs credentials |
 | --- | --- |
 | Bar icon that reflects state: dimmed when Spotify is closed, normal when paused, bright while playing | No |
-| Left click launches Spotify or opens the panel; right click toggles play/pause | No |
-| Current track (title, artist, album) with previous, play/pause and next | No |
+| Left click launches Spotify or opens the panel; right click toggles play/pause; mouse wheel changes Spotify's volume | No |
+| Current track (title, artist, album, album art) with previous, play/pause and next | No |
 | Track search from the panel | Yes |
 | *Main artists* list with each artist's most popular tracks | Yes |
 | Featured playlists | Yes |
@@ -96,8 +96,9 @@ self-contained. You can also call it from a shell:
 
 | Command | Description |
 | --- | --- |
-| `status` | JSON with running, playing, title, artist and album |
+| `status` | JSON with running, playing, title, artist, album and album art URL (https only) |
 | `play-pause` · `play` · `pause` · `next` · `previous` | Playback control |
+| `volume <delta>` | Change the volume by `delta` points (-100 to 100), kept within 0–100% |
 | `launch` | Start Spotify if it is not running |
 | `search <query>` | Search tracks (`search -` reads the query from stdin) |
 | `playlists` | Featured playlists |

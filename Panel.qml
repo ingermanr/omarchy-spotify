@@ -137,6 +137,26 @@ Panel {
     run("previous", ["previous"])
   }
 
+  // Mouse wheel over the bar icon nudges Spotify's volume, 5% per notch.
+  // Notches that arrive while the helper is still running are summed and sent
+  // together when it exits, so fast scrolling is not lost.
+  property real wheelAccumulator: 0
+  property int pendingVolumeSteps: 0
+
+  function nudgeVolume(steps) {
+    if (!running || steps === 0) return
+    pendingVolumeSteps += steps
+    flushVolume()
+  }
+
+  function flushVolume() {
+    if (volumeProc.running || pendingVolumeSteps === 0) return
+    var delta = Math.max(-100, Math.min(100, pendingVolumeSteps * 5))
+    pendingVolumeSteps = 0
+    volumeProc.command = [root.cli, "volume", String(delta)]
+    volumeProc.running = true
+  }
+
   function launchSpotify() {
     if (busy) return
     run("launch", ["launch"])
@@ -294,6 +314,11 @@ Panel {
   }
 
   Process {
+    id: volumeProc
+    onExited: Qt.callLater(root.flushVolume)
+  }
+
+  Process {
     id: actionProc
     stderr: StdioCollector { id: actionErr; waitForEnd: true }
     // Defer one tick so the stderr collector has flushed its final text.
@@ -423,6 +448,11 @@ Panel {
       if (b === Qt.RightButton) root.togglePlayback()
       else if (root.statusLoaded && !root.running) root.launchSpotify()
       else root.toggle()
+    }
+    onWheelMoved: function(delta) {
+      var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
+      root.wheelAccumulator = wheel.remainder
+      root.nudgeVolume(wheel.steps)
     }
   }
 
