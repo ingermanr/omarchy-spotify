@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # `playlists` lists the user's own playlists (/v1/me/playlists). Spotify closed
 # featured playlists to new apps in Nov 2024, and /me needs a user token, so
-# client credentials alone get a clear error instead of an empty list.
+# client credentials alone get a clear error, and the login offered, instead
+# of an empty list.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -22,23 +23,15 @@ check_not_in_output "error with a user token" '"error"'
 # Client credentials only: explain that a user token is needed, call nothing.
 : >"$STDIN_LOG"; : >"$ARGV_LOG"
 run SPOTIFY_CLIENT_ID="cid" SPOTIFY_CLIENT_SECRET="csecret" "$HELPER" playlists
-check_in_output "client-credentials error" "Your playlists need a Spotify Access Token"
+check_in_output "client-credentials error" "Log in to Spotify to see your playlists"
 [[ "$(requests 'playlists')" == 0 ]] || { echo "FAIL: playlists requested without a user token"; fail=1; }
 
-# No credentials at all: same message, exit 0 so the panel shows it.
+# No credentials at all: name the Client ID setting, exit 0 so the panel shows it.
 code=0
 env -u SPOTIFY_ACCESS_TOKEN -u SPOTIFY_CLIENT_ID -u SPOTIFY_CLIENT_SECRET \
-  PATH="$SCRATCH/bin:$PATH" XDG_RUNTIME_DIR="$SCRATCH/run" "$HELPER" playlists >"$OUT_LOG" 2>&1 || code=$?
+  PATH="$SCRATCH/bin:$PATH" XDG_RUNTIME_DIR="$SCRATCH/run" XDG_STATE_HOME="$SCRATCH/state" "$HELPER" playlists >"$OUT_LOG" 2>&1 || code=$?
 expect_exit "no credentials" 0 "$code"
-check_in_output "no-credentials error" "Your playlists need a Spotify Access Token"
-
-# A user token saved in the runtime token file is used like the setting.
-: >"$STDIN_LOG"
-printf '{"access_token": "tok-FROM-FILE"}' >"$SCRATCH/run/spotify-plugin-token.json"
-run "$HELPER" playlists
-check_in_output "playlists via token file" "$PRIVATE_PLAYLIST"
-grep -qF "tok-FROM-FILE" "$STDIN_LOG" || { echo "FAIL: token file was not used for /me/playlists"; fail=1; }
-rm -f "$SCRATCH/run/spotify-plugin-token.json"
+check_in_output "no-credentials error" "Set Spotify Client ID in the plugin settings, then log in to see your playlists."
 
 # Rejected token: say so instead of showing an empty list.
 run SPOTIFY_ACCESS_TOKEN="tok-EXPIRED" "$HELPER" playlists

@@ -20,9 +20,13 @@
 #   play-uri <uri>  Play a context/track via Web API, else open it in the client
 #   play-tracks <uri>...        Queue several tracks (Web API + user token)
 #   play-artist-top <id>        Play an artist's most popular tracks
+#   login           Log in to Spotify in the browser (PKCE) and keep the login,
+#                   refreshing its token when needed (needs SPOTIFY_CLIENT_ID)
+#   logout          Forget the saved login
 #
-# Credentials (set via env or omarchy plugin settings):
-#   SPOTIFY_ACCESS_TOKEN   — bearer token used directly (simplest)
+# Credentials (set via env or omarchy plugin settings), in order of use:
+#   SPOTIFY_ACCESS_TOKEN   — bearer token used directly
+#   the saved login        — $XDG_STATE_HOME/omarchy-spotify/login.json
 #   SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET   — client credentials flow
 #   SPOTIFY_ARTISTS        — comma-separated favourite artist names (optional)
 #   SPOTIFY_MARKET         — ISO market for artist songs, e.g. ES (optional)
@@ -42,7 +46,9 @@ SPOTIFY_ACCESS_TOKEN="${SPOTIFY_ACCESS_TOKEN:-}"
 SPOTIFY_ARTISTS="${SPOTIFY_ARTISTS:-}"
 SPOTIFY_MARKET="${SPOTIFY_MARKET:-}"
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-TOKEN_FILE="$RUNTIME_DIR/spotify-plugin-token.json"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-spotify"
+LOGIN_FILE="$STATE_DIR/login.json"
+LOGIN_SCOPES="playlist-read-private playlist-read-collaborative user-top-read user-modify-playback-state user-read-playback-state"
 ARTIST_CACHE="$RUNTIME_DIR/spotify-plugin-artists.json"
 TOPTRACK_CACHE="$RUNTIME_DIR/spotify-plugin-toptracks.json"
 ARTIST_CACHE_TTL=600
@@ -152,13 +158,10 @@ get_access_token() {
   if [[ -n "${SPOTIFY_ACCESS_TOKEN:-}" ]]; then
     echo "$SPOTIFY_ACCESS_TOKEN"; return 0
   fi
-  if [[ -f "$TOKEN_FILE" ]]; then
-    local token
-    token=$(jq -r '.access_token // empty' "$TOKEN_FILE" 2>/dev/null || true)
-    if [[ -n "$token" ]]; then echo "$token"; return 0; fi
-  fi
+  local token
+  if token=$(login_access_token); then echo "$token"; return 0; fi
   if [[ -n "$SPOTIFY_CLIENT_ID" && -n "$SPOTIFY_CLIENT_SECRET" ]]; then
-    local resp token user
+    local resp user
     user=$(curl_config_quote "${SPOTIFY_CLIENT_ID}:${SPOTIFY_CLIENT_SECRET}") || return 1
     resp=$(printf 'user = %s\n' "$user" | sp_curl -fsS -m 10 \
       -d grant_type=client_credentials \
@@ -170,8 +173,11 @@ get_access_token() {
 }
 
 # User-facing messages name the plugin settings, not environment variables.
-NEED_CREDENTIALS="Spotify API credentials not configured: set Spotify Client ID and Spotify Client Secret, or Spotify Access Token, in the plugin settings."
-NEED_TOP_ARTISTS="Set Main artists in the plugin settings, or a Spotify Access Token to load your top artists."
+NEED_CREDENTIALS="Spotify API credentials not configured: log in to Spotify from the panel, or set Spotify Client ID and Spotify Client Secret, or Spotify Access Token, in the plugin settings."
+NEED_TOP_ARTISTS="Set Main artists in the plugin settings, or log in to Spotify to load your top artists."
+LOGIN_NEEDS_CLIENT_ID="Set Spotify Client ID in the plugin settings, then log in."
+LOGIN_EXPIRED="Spotify ended your login. Log in again to see your playlists."
+LOGIN_UNREACHABLE="Could not renew your Spotify login. Check your connection."
 
 # need_credentials <list key|error>: the missing-credentials JSON for a command.
 need_credentials() {
@@ -223,7 +229,7 @@ curl_bearer() {
 # api.spotify.com only, and redirects refused, because urllib would otherwise
 # resend the Authorization header to wherever a response redirects.
 SP_PY_HTTP=$(cat <<'PY'
-import json, ssl, urllib.parse, urllib.request
+import json, os, ssl, urllib.parse, urllib.request
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -240,6 +246,28 @@ def api_get(url, token):
         url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
     with _opener.open(req, timeout=10) as r:
         return json.load(r)
+
+def token_post(fields):
+    # Spotify's token endpoint; the form body carries codes and refresh tokens.
+    req = urllib.request.Request(
+        "https://accounts.spotify.com/api/token",
+        data=urllib.parse.urlencode(fields).encode(),
+        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
+    with _opener.open(req, timeout=10) as r:
+        return json.load(r)
+
+def save_private(path, data):
+    # Readable by the owner only, and replaced atomically so readers never see
+    # a half-written file.
+    folder = os.path.dirname(path)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    os.chmod(folder, 0o700)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
 
 def api_error(e):
     code = getattr(e, "code", None)
@@ -269,8 +297,9 @@ credential_fingerprint() {
   local src="" t
   if [[ -n "${SPOTIFY_ACCESS_TOKEN:-}" ]]; then
     src="token:$SPOTIFY_ACCESS_TOKEN"
-  elif [[ -f "$TOKEN_FILE" ]] && t=$(jq -r '.access_token // empty' "$TOKEN_FILE" 2>/dev/null) && [[ -n "$t" ]]; then
-    src="token:$t"
+  elif [[ -f "$LOGIN_FILE" ]] && t=$(jq -r '.user_id // empty' "$LOGIN_FILE" 2>/dev/null) && [[ -n "$t" ]]; then
+    # The account, not its token: the token changes on every refresh.
+    src="login:$t"
   elif [[ -n "$SPOTIFY_CLIENT_ID" && -n "$SPOTIFY_CLIENT_SECRET" ]]; then
     src="client:$SPOTIFY_CLIENT_ID:$SPOTIFY_CLIENT_SECRET"
   else
@@ -312,25 +341,169 @@ except Exception:
 # The user's own playlists. Spotify closed featured playlists to new apps in
 # November 2024, and /me endpoints need a user token: client credentials can
 # never read them, so they get an explanation instead of a request.
-PLAYLISTS_NEED_TOKEN="Your playlists need a Spotify Access Token (a user token) in the plugin settings. Client ID and Secret alone cannot read them."
+PLAYLISTS_NEED_TOKEN="Log in to Spotify to see your playlists, or set a Spotify Access Token in the plugin settings."
+PLAYLISTS_NEED_CLIENT_ID="Set Spotify Client ID in the plugin settings, then log in to see your playlists."
 
+# Prints the saved login's access token, refreshing it first when it expires
+# within a minute. A lock makes concurrent helpers refresh once, and Spotify
+# may rotate the refresh token, so the new one is saved with the new access
+# token. Exit 1: no login; 3: Spotify rejected the login; 4: refresh failed.
+login_access_token() {
+  [[ -f "$LOGIN_FILE" ]] || return 1
+  py_api "$LOGIN_FILE" <<'PY'
+import fcntl, sys, time, urllib.error
+path = sys.argv[1]
+with open(path + ".lock", "a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        with open(path) as f:
+            login = json.load(f)
+        refresh, client_id = login["refresh_token"], login["client_id"]
+    except (OSError, ValueError, KeyError, TypeError):
+        sys.exit(1)
+    if login.get("access_token") and float(login.get("expires_at") or 0) > time.time() + 60:
+        print(login["access_token"])
+        sys.exit(0)
+    try:
+        tok = token_post({"grant_type": "refresh_token", "refresh_token": refresh,
+                          "client_id": client_id})
+        access = tok["access_token"]
+    except urllib.error.HTTPError as e:
+        sys.exit(3 if e.code in (400, 401) else 4)
+    except (OSError, ValueError, KeyError, TypeError):
+        sys.exit(4)
+    login["access_token"] = access
+    login["expires_at"] = int(time.time()) + int(tok.get("expires_in") or 3600)
+    if tok.get("refresh_token"):
+        login["refresh_token"] = tok["refresh_token"]
+    save_private(path, login)
+    print(access)
+PY
+}
+
+# Prints a user token: the Access Token setting, else the saved login.
+# Exit codes as login_access_token.
 user_access_token() {
-  local t
   if [[ -n "${SPOTIFY_ACCESS_TOKEN:-}" ]]; then
     echo "$SPOTIFY_ACCESS_TOKEN"; return 0
   fi
-  if [[ -f "$TOKEN_FILE" ]] && t=$(jq -r '.access_token // empty' "$TOKEN_FILE" 2>/dev/null) && [[ -n "$t" ]]; then
-    echo "$t"; return 0
+  login_access_token
+}
+
+# Log in through the browser with Authorization Code + PKCE (no client secret)
+# and save the login. Spotify sends the browser back to a local one-shot server
+# on the redirect URI, which must be registered in the Spotify app.
+sp_login() {
+  if [[ -z "$SPOTIFY_CLIENT_ID" ]]; then
+    jq -cn --arg e "$LOGIN_NEEDS_CLIENT_ID" '{ok: false, error: $e}'
+    return 0
   fi
-  return 1
+  SPOTIFY_CLIENT_ID="$SPOTIFY_CLIENT_ID" py_api "$LOGIN_FILE" "$LOGIN_SCOPES" <<'PY'
+import base64, hashlib, http.server, secrets, subprocess, sys, threading, time, urllib.error
+path, scopes = sys.argv[1], sys.argv[2]
+client_id = os.environ["SPOTIFY_CLIENT_ID"]
+redirect = "http://127.0.0.1:8888/callback"
+
+def done(**result):
+    print(json.dumps(result))
+    sys.exit(0)
+
+verifier = secrets.token_urlsafe(64)
+challenge = base64.urlsafe_b64encode(
+    hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+state = secrets.token_urlsafe(16)
+answer = {}
+
+class Callback(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        q = urllib.parse.parse_qs(url.query)
+        # Anything but Spotify's answer to this login is ignored.
+        if url.path != "/callback" or q.get("state", [""])[0] != state:
+            self.send_response(404)
+            self.end_headers()
+            return
+        if "code" in q:
+            answer["code"] = q["code"][0]
+        else:
+            answer["error"] = q.get("error", ["unknown"])[0][:40]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"Spotify login finished. You can close this tab."
+                         if "code" in answer else b"Spotify login failed. You can close this tab.")
+        threading.Thread(target=self.server.shutdown).start()
+
+try:
+    server = http.server.HTTPServer(("127.0.0.1", 8888), Callback)
+except OSError:
+    done(ok=False, error="Port 8888 is in use, so the login cannot receive Spotify's answer. Close what uses it and try again.")
+auth = "https://accounts.spotify.com/authorize?" + urllib.parse.urlencode({
+    "client_id": client_id, "response_type": "code", "redirect_uri": redirect,
+    "scope": scopes, "state": state, "code_challenge_method": "S256",
+    "code_challenge": challenge,
+})
+try:
+    subprocess.Popen(["xdg-open", auth], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+except OSError:
+    done(ok=False, error="Could not open the browser to log in to Spotify.")
+timer = threading.Timer(300, server.shutdown)
+timer.daemon = True
+timer.start()
+server.serve_forever()
+server.server_close()
+timer.cancel()
+
+if answer.get("error") == "access_denied":
+    done(ok=False, error="Spotify login was cancelled.")
+if "code" not in answer:
+    done(ok=False, error="Spotify login did not finish in 5 minutes. Try again.")
+try:
+    tok = token_post({"grant_type": "authorization_code", "code": answer["code"],
+                      "redirect_uri": redirect, "client_id": client_id,
+                      "code_verifier": verifier})
+    access, refresh = tok["access_token"], tok["refresh_token"]
+except urllib.error.HTTPError:
+    done(ok=False, error="Spotify did not accept the login. Check that http://127.0.0.1:8888/callback is a Redirect URI of your Spotify app.")
+except (OSError, ValueError, KeyError, TypeError):
+    done(ok=False, error="Could not reach Spotify. Check your connection.")
+try:
+    me = api_get("https://api.spotify.com/v1/me", access)
+except (OSError, ValueError) as e:
+    done(ok=False, error=api_error(e))
+save_private(path, {
+    "client_id": client_id, "access_token": access, "refresh_token": refresh,
+    "expires_at": int(time.time()) + int(tok.get("expires_in") or 3600),
+    "user_id": str(me.get("id") or ""),
+})
+done(ok=True, user=str(me.get("display_name") or me.get("id") or ""))
+PY
+}
+
+sp_logout() {
+  rm -f -- "$LOGIN_FILE" "$LOGIN_FILE.lock" "$LOGIN_FILE.tmp"
+  echo '{"ok": true}'
 }
 
 sp_api_playlists() {
-  local token payload
-  if ! token=$(user_access_token); then
-    jq -cn --arg e "$PLAYLISTS_NEED_TOKEN" '{playlists: [], error: $e}'
-    return 0
-  fi
+  local token payload rc=0
+  token=$(user_access_token) || rc=$?
+  case "$rc" in
+    0) ;;
+    3) jq -cn --arg e "$LOGIN_EXPIRED" '{playlists: [], error: $e, login: true}'; return 0 ;;
+    4) jq -cn --arg e "$LOGIN_UNREACHABLE" '{playlists: [], error: $e}'; return 0 ;;
+    *)
+      # Logging in needs the Client ID; without it the button could only fail.
+      if [[ -z "$SPOTIFY_CLIENT_ID" ]]; then
+        jq -cn --arg e "$PLAYLISTS_NEED_CLIENT_ID" '{playlists: [], error: $e}'
+      else
+        jq -cn --arg e "$PLAYLISTS_NEED_TOKEN" '{playlists: [], error: $e, login: true}'
+      fi
+      return 0 ;;
+  esac
   if ! payload=$(curl_bearer "$token" \
     "https://api.spotify.com/v1/me/playlists?limit=20" -fsS -m 10 2>/dev/null); then
     echo '{"playlists": [], "error": "Could not load your playlists. The access token may have expired or lack the playlist-read-private scope."}'
@@ -680,6 +853,12 @@ case "$cmd" in
     ;;
   play-artist-top)
     play_artist_top "${1:-}"
+    ;;
+  login)
+    sp_login
+    ;;
+  logout)
+    sp_logout
     ;;
   open-uri)
     # Open a Spotify URI in the client (e.g. spotify:track:xxxx)

@@ -9,7 +9,7 @@ import qs.Ui
 // Spotify bar widget + popup panel. Playback control goes through the official
 // Spotify client via Mpris/D-Bus (no account needed). Track search and
 // playlists use the Spotify Web API (Client ID/Secret or an access token; your
-// playlists need an access token).
+// playlists need a user token: an access token, or the saved login).
 // All work goes through the `bin/spotify-plugin` helper shipped with this
 // plugin; this file only polls status and triggers actions.
 Panel {
@@ -70,6 +70,9 @@ Panel {
   property var searchResults: []
   property var playlists: []
   property string playlistsError: ""
+  // The helper says when logging in would fix the playlists.
+  property bool playlistsCanLogin: false
+  property bool loggingIn: false
   property var artists: []
   property var topTracks: ({})
   property string expandedArtist: ""
@@ -197,6 +200,7 @@ Panel {
     searchResults = []
     playlists = []
     playlistsError = ""
+    playlistsCanLogin = false
     artists = []
     topTracks = ({})
     expandedArtist = ""
@@ -211,6 +215,7 @@ Panel {
     if (parsed && parsed.playlists) playlists = parsed.playlists
     else playlists = []
     playlistsError = (parsed && parsed.error && playlists.length === 0) ? String(parsed.error) : ""
+    playlistsCanLogin = !!(parsed && parsed.login === true && playlists.length === 0)
     busyAction = ""
   }
 
@@ -370,6 +375,33 @@ Panel {
         root.busyAction = ""
       })
     }
+  }
+
+  // The browser login can take minutes; it keeps running if the panel closes.
+  Process {
+    id: loginProc
+    environment: root.envVars
+    stdout: StdioCollector { id: loginOut; waitForEnd: true }
+    onExited: function(exitCode, exitStatus) {
+      Qt.callLater(function() {
+        root.loggingIn = false
+        var parsed = null
+        try { parsed = JSON.parse(String(loginOut.text).trim()) } catch (e) { parsed = null }
+        if (parsed && parsed.ok) {
+          root.resetApiState()
+        } else {
+          root.playlistsError = (parsed && parsed.error) ? String(parsed.error) : "Spotify login failed."
+        }
+      })
+    }
+  }
+
+  function logIn() {
+    if (loginProc.running) return
+    loggingIn = true
+    loginProc.command = [root.cli, "login"]
+    loginProc.environment = root.envVars
+    loginProc.running = true
   }
 
   function refreshPlaylists() {
@@ -882,7 +914,7 @@ Panel {
             visible: root.artists.length === 0
             text: root.favoriteArtists !== ""
               ? "None of your Main artists were found on Spotify."
-              : "Tip: set Main artists in the plugin settings (e.g. Radiohead, Portishead), or a Spotify Access Token to load your top artists."
+              : "Tip: set Main artists in the plugin settings (e.g. Radiohead, Portishead), or log in to Spotify (under Playlists) to load your top artists."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -950,12 +982,20 @@ Panel {
           Text {
             visible: root.playlists.length === 0 && root.statusLoaded
             textFormat: Text.PlainText
-            text: root.playlistsError !== "" ? root.playlistsError : "You have no playlists yet."
+            text: root.loggingIn ? "Finish logging in to Spotify in your browser…"
+                : root.playlistsError !== "" ? root.playlistsError : "You have no playlists yet."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
             wrapMode: Text.WordWrap
             width: parent.width
+          }
+
+          ActionButton {
+            visible: root.playlistsCanLogin && !root.loggingIn && root.playlists.length === 0
+            text: "Log in to Spotify"
+            fontSize: Style.font.caption
+            onClicked: root.logIn()
           }
         }
       }
