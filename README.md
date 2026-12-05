@@ -31,11 +31,11 @@ later if you want search, artists and playlists.
 | Feature | Needs credentials |
 | --- | --- |
 | Bar icon that reflects state: dimmed when Spotify is closed, normal when paused, bright while playing | No |
-| Left click launches Spotify or opens the panel; right click toggles play/pause | No |
-| Current track (title, artist, album) with previous, play/pause and next | No |
-| Track search from the panel | Yes |
-| *Main artists* list with each artist's most popular tracks | Yes |
-| Featured playlists | Yes |
+| Left click launches Spotify or opens the panel; right click toggles play/pause; mouse wheel changes Spotify's volume | No |
+| Current track (title, artist, album, album art) with previous, play/pause and next | No |
+| Track search from the panel (Enter searches, Esc clears the search) | Yes |
+| *Main artists* list with each artist's best-known songs | Yes |
+| Your own playlists | Access token |
 
 Playback goes through MPRIS over D-Bus, so it works without a Spotify account
 or developer app. Search, artists and playlists use the Spotify Web API.
@@ -60,7 +60,9 @@ or developer app. Search, artists and playlists use the Spotify Web API.
 Instead of a client ID and secret, you can set a bearer token in
 *Spotify Access Token*. A token with the `user-modify-playback-state` scope also
 lets the panel start playback directly; without it, *Play* opens the item in
-the Spotify client.
+the Spotify client. The *Playlists* section lists your own playlists and needs a
+token with the `playlist-read-private` scope: Spotify no longer offers featured
+playlists to new developer apps.
 
 ## Settings
 
@@ -96,16 +98,17 @@ self-contained. You can also call it from a shell:
 
 | Command | Description |
 | --- | --- |
-| `status` | JSON with running, playing, title, artist and album |
+| `status` | JSON with running, playing, title, artist, album and album art URL (https only) |
 | `play-pause` · `play` · `pause` · `next` · `previous` | Playback control |
+| `volume <delta>` | Change the volume by `delta` points (-100 to 100), kept within 0–100% |
 | `launch` | Start Spotify if it is not running |
 | `search <query>` | Search tracks (`search -` reads the query from stdin) |
-| `playlists` | Featured playlists |
+| `playlists` | Your own playlists (needs an access token) |
 | `artists` | Main artists (favourites or top artists) |
-| `top-tracks <artist_id>` | An artist's most popular tracks |
+| `top-tracks <artist_id>` | An artist's best-known songs, found through track search |
 | `play-uri <uri>` | Play a context or track |
 | `play-tracks <uri>...` | Queue several tracks |
-| `play-artist-top <id>` | Play an artist's popular tracks |
+| `play-artist-top <id>` | Play an artist's best-known songs |
 | `open-uri <uri>` | Open a URI in the client |
 
 ## Development
@@ -130,6 +133,29 @@ handler, so they make no network requests.
 | `tests/secrets-not-in-argv.sh` | A credential, API response body or search query reaches a process argument |
 | `tests/credentials-stay-on-origin.sh` | `curl` loads `~/.curlrc`, uses anything but HTTPS, or a redirect sends the token to another origin |
 | `tests/cache-per-account.sh` | Switching or clearing credentials still shows the previous account's top artists or tracks |
+| `tests/status-album-art.sh` | `status` drops the album art URL, or passes one that is not https |
+| `tests/volume-step.sh` | `volume` leaves 0–100%, or accepts a delta that is not a small integer |
+| `tests/artist-songs.sh` | `top-tracks` calls the endpoint Spotify removed, or shows a namesake's songs |
+| `tests/clear-messages.sh` | A message names environment variables instead of plugin settings, or an API failure shows as a raw HTTP or parse error |
+| `tests/playlists-user.sh` | `playlists` calls the closed featured endpoint, or shows an empty list instead of explaining a missing or rejected token |
+
+## Changelog
+
+### 1.1.0
+
+- Album art in the panel.
+- Mouse wheel over the bar icon changes Spotify's volume.
+- Esc clears the search before closing the panel.
+- *Playlists* lists your own playlists (needs an access token); Spotify closed
+  featured playlists to new developer apps.
+- Artist songs come from track search, since Spotify removed the top tracks
+  endpoint.
+- Messages name the plugin setting to fill in, and explain expired tokens,
+  denied requests, rate limits and network errors.
+
+### 1.0.0
+
+- First release.
 
 ## Uninstall
 

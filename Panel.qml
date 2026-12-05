@@ -8,7 +8,8 @@ import qs.Ui
 
 // Spotify bar widget + popup panel. Playback control goes through the official
 // Spotify client via Mpris/D-Bus (no account needed). Track search and
-// playlists use the Spotify Web API (needs Client ID/Secret or an access token).
+// playlists use the Spotify Web API (Client ID/Secret or an access token; your
+// playlists need an access token).
 // All work goes through the `bin/spotify-plugin` helper shipped with this
 // plugin; this file only polls status and triggers actions.
 Panel {
@@ -29,6 +30,8 @@ Panel {
   readonly property string title: running ? (status.title || "") : ""
   readonly property string artist: running ? (status.artist || "") : ""
   readonly property string album: running ? (status.album || "") : ""
+  // Album art from MPRIS; the helper already drops anything that is not https.
+  readonly property string art: running && /^https:\/\//.test(status.art || "") ? status.art : ""
 
   // ---------- Settings ----------
   readonly property int refreshIntervalSec: {
@@ -66,6 +69,7 @@ Panel {
 
   property var searchResults: []
   property var playlists: []
+  property string playlistsError: ""
   property var artists: []
   property var topTracks: ({})
   property string expandedArtist: ""
@@ -135,6 +139,26 @@ Panel {
     run("previous", ["previous"])
   }
 
+  // Mouse wheel over the bar icon nudges Spotify's volume, 5% per notch.
+  // Notches that arrive while the helper is still running are summed and sent
+  // together when it exits, so fast scrolling is not lost.
+  property real wheelAccumulator: 0
+  property int pendingVolumeSteps: 0
+
+  function nudgeVolume(steps) {
+    if (!running || steps === 0) return
+    pendingVolumeSteps += steps
+    flushVolume()
+  }
+
+  function flushVolume() {
+    if (volumeProc.running || pendingVolumeSteps === 0) return
+    var delta = Math.max(-100, Math.min(100, pendingVolumeSteps * 5))
+    pendingVolumeSteps = 0
+    volumeProc.command = [root.cli, "volume", String(delta)]
+    volumeProc.running = true
+  }
+
   function launchSpotify() {
     if (busy) return
     run("launch", ["launch"])
@@ -172,6 +196,7 @@ Panel {
     errorText = ""
     searchResults = []
     playlists = []
+    playlistsError = ""
     artists = []
     topTracks = ({})
     expandedArtist = ""
@@ -185,6 +210,7 @@ Panel {
     try { parsed = JSON.parse(String(raw).trim()) } catch (e) { parsed = null }
     if (parsed && parsed.playlists) playlists = parsed.playlists
     else playlists = []
+    playlistsError = (parsed && parsed.error && playlists.length === 0) ? String(parsed.error) : ""
     busyAction = ""
   }
 
@@ -289,6 +315,11 @@ Panel {
         Qt.callLater(root.refresh)
       }
     }
+  }
+
+  Process {
+    id: volumeProc
+    onExited: Qt.callLater(root.flushVolume)
   }
 
   Process {
@@ -422,6 +453,11 @@ Panel {
       else if (root.statusLoaded && !root.running) root.launchSpotify()
       else root.toggle()
     }
+    onWheelMoved: function(delta) {
+      var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
+      root.wheelAccumulator = wheel.remainder
+      root.nudgeVolume(wheel.steps)
+    }
   }
 
   // ---------- Popup panel ----------
@@ -452,21 +488,42 @@ Panel {
         // ---------- Hero ----------
         Item {
           width: parent.width
-          implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight)
+          implicitHeight: Math.max(heroArt.height, heroLabels.implicitHeight)
 
-          Text {
-            id: heroIcon
-            text: String.fromCodePoint(0xF04C7)   // md-spotify
-            color: root.playing ? root.foreground : root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.display
+          // Album art when available; the Spotify glyph otherwise or while loading.
+          Item {
+            id: heroArt
+            width: heroIcon.implicitHeight
+            height: heroIcon.implicitHeight
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
+
+            Text {
+              id: heroIcon
+              anchors.centerIn: parent
+              visible: heroCover.status !== Image.Ready
+              text: String.fromCodePoint(0xF04C7)   // md-spotify
+              color: root.playing ? root.foreground : root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.display
+            }
+
+            Image {
+              id: heroCover
+              anchors.fill: parent
+              source: root.art
+              visible: status === Image.Ready
+              asynchronous: true
+              fillMode: Image.PreserveAspectCrop
+              sourceSize.width: width * 2
+              sourceSize.height: height * 2
+              opacity: root.playing ? 1 : 0.6
+            }
           }
 
           Column {
             id: heroLabels
-            anchors.left: heroIcon.right
+            anchors.left: heroArt.right
             anchors.leftMargin: Style.space(14)
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -613,6 +670,17 @@ Panel {
               font.pixelSize: Style.font.bodySmall
               onAccepted: root.doSearch()
               onTextChanged: root.searchQuery = text
+              // First Escape clears the query and results; once empty, it
+              // falls through to the panel and closes it as usual.
+              Keys.onEscapePressed: function(event) {
+                if (text === "" && root.searchResults.length === 0) {
+                  event.accepted = false
+                  return
+                }
+                clear()
+                root.searchResults = []
+                event.accepted = true
+              }
             }
 
             Button {
@@ -759,7 +827,7 @@ Panel {
 
                   Text {
                     visible: root.topTracksLoading === artistDelegate.artistId
-                    text: "Loading popular tracks…"
+                    text: "Loading songs…"
                     color: root.dim
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
@@ -770,7 +838,7 @@ Panel {
                   Text {
                     visible: root.topTracksLoading !== artistDelegate.artistId
                       && artistDelegate.expandedTracks.length === 0
-                    text: "No popular tracks available."
+                    text: "No songs found for this artist."
                     color: root.dim
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
@@ -813,8 +881,8 @@ Panel {
           Text {
             visible: root.artists.length === 0
             text: root.favoriteArtists !== ""
-              ? "No artists found. Configure Spotify API credentials to resolve them."
-              : "Tip: set Main artists in plugin settings (e.g. Radiohead, Portishead), or use a user token to load your Spotify top artists."
+              ? "None of your Main artists were found on Spotify."
+              : "Tip: set Main artists in the plugin settings (e.g. Radiohead, Portishead), or a Spotify Access Token to load your top artists."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -881,7 +949,8 @@ Panel {
 
           Text {
             visible: root.playlists.length === 0 && root.statusLoaded
-            text: "No playlists found. Configure Spotify API credentials to search."
+            textFormat: Text.PlainText
+            text: root.playlistsError !== "" ? root.playlistsError : "You have no playlists yet."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption

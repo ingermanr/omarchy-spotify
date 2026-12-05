@@ -7,12 +7,13 @@
 # without Spotify running, but need API credentials.
 #
 # Commands:
-#   status          JSON with running/playing/title/artist/album
+#   status          JSON with running/playing/title/artist/album/art
 #   play-pause | next | previous | play | pause   D-Bus action
+#   volume <delta>  Nudge the volume by delta points (-100..100), clamped to 0..100%
 #   launch          Start Spotify if not running
 #   search <query>  Search tracks via Spotify Web API (needs credentials)
 #   search -        Same, reading the query from the first line of stdin
-#   playlists       List featured playlists via Spotify Web API (needs credentials)
+#   playlists       List your own playlists via Spotify Web API (needs a user token)
 #   artists         List main artists: the configured favourites resolved via
 #                   search, or your top artists when no favourites are set
 #   top-tracks <id> The artist's most popular tracks (cached per artist)
@@ -24,7 +25,7 @@
 #   SPOTIFY_ACCESS_TOKEN   — bearer token used directly (simplest)
 #   SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET   — client credentials flow
 #   SPOTIFY_ARTISTS        — comma-separated favourite artist names (optional)
-#   SPOTIFY_MARKET         — ISO market for top-tracks, e.g. ES (optional)
+#   SPOTIFY_MARKET         — ISO market for artist songs, e.g. ES (optional)
 set -euo pipefail
 umask 077
 
@@ -62,7 +63,31 @@ dbus_call_action() {
     --method "$DBUS_IFACE.$action" >/dev/null 2>&1 || true
 }
 
-# Returns JSON: {running, playing, title, artist, album}
+# dbus_nudge_volume <delta>: add delta percentage points to the MPRIS volume.
+# Quietly does nothing when Spotify is not running, like the other actions.
+dbus_nudge_volume() {
+  local delta="${1:-}"
+  if [[ ! "$delta" =~ ^-?(0|[1-9][0-9]{0,2})$ ]] || (( delta < -100 || delta > 100 )); then
+    echo "volume: delta must be an integer between -100 and 100" >&2
+    return 2
+  fi
+  local current
+  current=$(gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
+    --method org.freedesktop.DBus.Properties.Get "$DBUS_IFACE" Volume 2>/dev/null) || return 0
+  local next
+  next=$(python3 -c '
+import re, sys
+m = re.search(r"<([0-9.eE+-]+)>", sys.argv[1])
+if not m:
+    sys.exit(1)
+v = min(1.0, max(0.0, float(m.group(1)) + int(sys.argv[2]) / 100))
+print(round(v, 4))
+' "$current" "$delta") || return 0
+  gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
+    --method org.freedesktop.DBus.Properties.Set "$DBUS_IFACE" Volume "<$next>" >/dev/null 2>&1 || true
+}
+
+# Returns JSON: {running, playing, title, artist, album, art}
 dbus_get_metadata() {
   python3 - <<'PY'
 import subprocess, json, re, sys
@@ -103,6 +128,10 @@ title = extract_str(metadata, "xesam:title")
 artists = extract_str_list(metadata, "xesam:artist")
 artist = ", ".join(artists) if artists else ""
 album = extract_str(metadata, "xesam:album")
+# Only remote https art: the panel must never load local files named by the player.
+art = extract_str(metadata, "mpris:artUrl")
+if not art.startswith("https://"):
+    art = ""
 playing = "Playing" in status
 
 print(json.dumps({
@@ -110,7 +139,8 @@ print(json.dumps({
     "playing": playing,
     "title": title,
     "artist": artist,
-    "album": album
+    "album": album,
+    "art": art
 }))
 PY
 }
@@ -137,6 +167,19 @@ get_access_token() {
     if [[ -n "$token" ]]; then echo "$token"; return 0; fi
   fi
   return 1
+}
+
+# User-facing messages name the plugin settings, not environment variables.
+NEED_CREDENTIALS="Spotify API credentials not configured: set Spotify Client ID and Spotify Client Secret, or Spotify Access Token, in the plugin settings."
+NEED_TOP_ARTISTS="Set Main artists in the plugin settings, or a Spotify Access Token to load your top artists."
+
+# need_credentials <list key|error>: the missing-credentials JSON for a command.
+need_credentials() {
+  if [[ "$1" == error ]]; then
+    jq -cn --arg e "$NEED_CREDENTIALS" '{error: $e}'
+  else
+    jq -cn --arg k "$1" --arg e "$NEED_CREDENTIALS" '{($k): [], error: $e}'
+  fi
 }
 
 # Nothing private goes on a command line: /proc/<pid>/cmdline is readable by
@@ -197,6 +240,18 @@ def api_get(url, token):
         url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
     with _opener.open(req, timeout=10) as r:
         return json.load(r)
+
+def api_error(e):
+    code = getattr(e, "code", None)
+    if code == 401:
+        return "Spotify rejected the access token. It may have expired."
+    if code == 403:
+        return "Spotify denied this request. Your app or token may not have access to it."
+    if code == 429:
+        return "Spotify is limiting requests. Try again in a minute."
+    if code:
+        return "Spotify returned an error (HTTP %d)." % code
+    return "Could not reach Spotify. Check your connection."
 PY
 )
 
@@ -227,11 +282,14 @@ credential_fingerprint() {
 sp_api_search() {
   local query="$1"
   local token
-  token=$(get_access_token) || { echo '{"error": "Spotify API credentials not configured. Set SPOTIFY_ACCESS_TOKEN or SPOTIFY_CLIENT_ID/SECRET."}'; return 1; }
+  token=$(get_access_token) || { need_credentials error; return 1; }
   local encoded payload
   encoded=$(printf '%s' "$query" | jq -sRr @uri)
-  payload=$(curl_bearer "$token" \
-    "https://api.spotify.com/v1/search?q=$encoded&type=track&limit=10" -fsS -m 10 2>/dev/null) || true
+  if ! payload=$(curl_bearer "$token" \
+    "https://api.spotify.com/v1/search?q=$encoded&type=track&limit=10" -fsS -m 10 2>/dev/null); then
+    echo '{"tracks": [], "error": "Spotify did not answer the search. Check your connection, or your credentials may have been rejected."}'
+    return 0
+  fi
   printf '%s' "$payload" | python3 -c '
 import json, sys
 try:
@@ -247,31 +305,54 @@ try:
         })
     print(json.dumps({"tracks": tracks}))
 except Exception:
-    print(json.dumps({"tracks": [], "error": "parse error"}))
+    print(json.dumps({"tracks": [], "error": "Spotify returned an unexpected response."}))
 '
 }
 
+# The user's own playlists. Spotify closed featured playlists to new apps in
+# November 2024, and /me endpoints need a user token: client credentials can
+# never read them, so they get an explanation instead of a request.
+PLAYLISTS_NEED_TOKEN="Your playlists need a Spotify Access Token (a user token) in the plugin settings. Client ID and Secret alone cannot read them."
+
+user_access_token() {
+  local t
+  if [[ -n "${SPOTIFY_ACCESS_TOKEN:-}" ]]; then
+    echo "$SPOTIFY_ACCESS_TOKEN"; return 0
+  fi
+  if [[ -f "$TOKEN_FILE" ]] && t=$(jq -r '.access_token // empty' "$TOKEN_FILE" 2>/dev/null) && [[ -n "$t" ]]; then
+    echo "$t"; return 0
+  fi
+  return 1
+}
+
 sp_api_playlists() {
-  local token
-  token=$(get_access_token) || { echo '{"error": "Spotify API credentials not configured. Set SPOTIFY_ACCESS_TOKEN or SPOTIFY_CLIENT_ID/SECRET."}'; return 1; }
-  local payload
-  payload=$(curl_bearer "$token" \
-    "https://api.spotify.com/v1/browse/featured-playlists?limit=12" -fsS -m 10 2>/dev/null) || true
+  local token payload
+  if ! token=$(user_access_token); then
+    jq -cn --arg e "$PLAYLISTS_NEED_TOKEN" '{playlists: [], error: $e}'
+    return 0
+  fi
+  if ! payload=$(curl_bearer "$token" \
+    "https://api.spotify.com/v1/me/playlists?limit=20" -fsS -m 10 2>/dev/null); then
+    echo '{"playlists": [], "error": "Could not load your playlists. The access token may have expired or lack the playlist-read-private scope."}'
+    return 0
+  fi
   printf '%s' "$payload" | python3 -c '
 import json, sys
 try:
     data = json.loads(sys.stdin.read())
     playlists = []
-    for p in data.get("playlists", {}).get("items", []):
+    for p in data.get("items", []) or []:
+        if not p:
+            continue
         playlists.append({
             "name": p.get("name", ""),
-            "owner": p.get("owner", {}).get("display_name", "Spotify"),
+            "owner": (p.get("owner") or {}).get("display_name", ""),
             "uri": p.get("uri", ""),
             "id": p.get("id", "")
         })
     print(json.dumps({"playlists": playlists}))
 except Exception:
-    print(json.dumps({"playlists": [], "error": "parse error"}))
+    print(json.dumps({"playlists": [], "error": "Spotify returned an unexpected response."}))
 '
 }
 
@@ -286,7 +367,7 @@ sp_api_artists() {
   local fp
   if ! fp=$(credential_fingerprint); then
     rm -f "$ARTIST_CACHE" "$TOPTRACK_CACHE"
-    echo '{"artists": [], "error": "Spotify API credentials not configured. Set SPOTIFY_ACCESS_TOKEN or SPOTIFY_CLIENT_ID/SECRET."}'
+    need_credentials artists
     return 0
   fi
 
@@ -307,8 +388,13 @@ PY
 )
   if [[ -n "$cached" ]]; then echo "$cached"; return 0; fi
 
+  if [[ -z "${SPOTIFY_ARTISTS:-}" ]] && ! user_access_token >/dev/null; then
+    jq -cn --arg e "$NEED_TOP_ARTISTS" '{artists: [], error: $e}'
+    return 0
+  fi
+
   local token
-  token=$(get_access_token) || { echo '{"artists": [], "error": "Spotify API credentials not configured. Set SPOTIFY_ACCESS_TOKEN or SPOTIFY_CLIENT_ID/SECRET."}'; return 0; }
+  token=$(get_access_token) || { need_credentials artists; return 0; }
 
   local result
   result=$(SPOTIFY_BEARER="$token" SPOTIFY_FAVOURITES="$SPOTIFY_ARTISTS" py_api <<'PY'
@@ -343,7 +429,7 @@ try:
         for a in data.get("items", []):
             artists.append(artist_obj(a))
 except Exception as e:
-    error = str(e)
+    error = api_error(e)
 
 out = {"artists": artists}
 if error:
@@ -368,7 +454,7 @@ except Exception:
 }
 
 # The artist's most popular tracks. Cached per artist (multi-entry) for
-# ARTIST_CACHE_TTL. Tries `from_token` first (user tokens) then a country market.
+# ARTIST_CACHE_TTL. Found through track search by artist name (see below).
 # Like the artists cache, it belongs to the credentials that filled it.
 sp_api_top_tracks() {
   local id="${1:-}"
@@ -377,7 +463,7 @@ sp_api_top_tracks() {
   local fp
   if ! fp=$(credential_fingerprint); then
     rm -f "$ARTIST_CACHE" "$TOPTRACK_CACHE"
-    echo '{"tracks": [], "error": "Spotify API credentials not configured. Set SPOTIFY_ACCESS_TOKEN or SPOTIFY_CLIENT_ID/SECRET."}'
+    need_credentials tracks
     return 0
   fi
 
@@ -400,7 +486,7 @@ PY
   if [[ -n "$cached" ]]; then echo "$cached"; return 0; fi
 
   local token
-  token=$(get_access_token) || { echo '{"tracks": [], "error": "Spotify API credentials not configured. Set SPOTIFY_ACCESS_TOKEN or SPOTIFY_CLIENT_ID/SECRET."}'; return 0; }
+  token=$(get_access_token) || { need_credentials tracks; return 0; }
 
   local result
   result=$(SPOTIFY_BEARER="$token" py_api "$id" "$SPOTIFY_MARKET" <<'PY'
@@ -408,12 +494,7 @@ import os, sys
 
 token = os.environ["SPOTIFY_BEARER"]
 artist_id, market = sys.argv[1], sys.argv[2]
-markets = [market] if market else ["from_token", "US"]
-
-def fetch(m):
-    return api_get(
-        "https://api.spotify.com/v1/artists/%s/top-tracks?market=%s"
-        % (urllib.parse.quote(artist_id, safe=""), urllib.parse.quote(m, safe="")), token)
+quoted_id = urllib.parse.quote(artist_id, safe="")
 
 def track_obj(t):
     return {
@@ -424,15 +505,23 @@ def track_obj(t):
         "duration": t.get("duration_ms", 0),
     }
 
+# GET /artists/{id}/top-tracks is closed to development-mode apps, so search
+# the artist's tracks by name instead and keep only those credited to this id.
 tracks, error = [], ""
-for m in markets:
-    try:
-        data = fetch(m)
-        tracks = [track_obj(t) for t in data.get("tracks", [])][:10]
-        error = ""
-        break
-    except Exception as e:
-        error = str(e)
+try:
+    name = api_get("https://api.spotify.com/v1/artists/" + quoted_id, token).get("name", "")
+    if name:
+        url = "https://api.spotify.com/v1/search?q=%s&type=track&limit=10" % (
+            urllib.parse.quote('artist:"%s"' % name.replace('"', ""), safe=""))
+        if market:
+            url += "&market=" + urllib.parse.quote(market, safe="")
+        items = api_get(url, token).get("tracks", {}).get("items", []) or []
+        tracks = [track_obj(t) for t in items
+                  if t and any(a.get("id") == artist_id for a in t.get("artists") or [])][:10]
+    else:
+        error = "Spotify returned no name for this artist."
+except Exception as e:
+    error = api_error(e)
 
 out = {"tracks": tracks}
 if error:
@@ -555,6 +644,9 @@ case "$cmd" in
     ;;
   pause)
     dbus_call_action Pause
+    ;;
+  volume)
+    dbus_nudge_volume "${1:-}"
     ;;
   launch)
     if ! is_running; then

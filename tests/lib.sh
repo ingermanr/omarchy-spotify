@@ -41,13 +41,14 @@ for a in "\$@"; do
   if [[ "\$a" == "-" ]]; then cfg=\$(cat); printf '%s\n' "\$cfg" >>"$STDIN_LOG"; fi
 done
 case "\$* \$cfg" in
+  *tok-EXPIRED*) echo "curl: (22) The requested URL returned error: 401" >&2; exit 22 ;;
   *accounts.spotify.com*) echo '{"access_token": "tok-from-client-credentials"}' ;;
   *http_code*) printf '204' ;;
   *v1/search*)
     echo '{"tracks": {"items": [{"name": "$SEARCH_RESULT", "artists": [{"name": "A"}], "album": {"name": "B"}, "uri": "spotify:track:s", "id": "s"}]}}'
     ;;
-  *featured-playlists*)
-    echo '{"playlists": {"items": [{"name": "$PRIVATE_PLAYLIST", "owner": {"display_name": "A"}, "uri": "spotify:playlist:p", "id": "p"}]}}'
+  *v1/me/playlists*)
+    echo '{"items": [{"name": "$PRIVATE_PLAYLIST", "owner": {"display_name": "A"}, "uri": "spotify:playlist:p", "id": "p"}]}'
     ;;
   *) echo '{}' ;;
 esac
@@ -61,7 +62,7 @@ EOF
 chmod +x "$SCRATCH/bin/curl" "$SCRATCH/bin/python3"
 
 cat >"$SCRATCH/py/sitecustomize.py" <<EOF
-import email.message, io, os, urllib.request, urllib.response
+import email.message, io, os, urllib.error, urllib.parse, urllib.request, urllib.response
 
 LOG = "$HTTP_LOG"
 ARTIST = "$PRIVATE_ARTIST"
@@ -74,7 +75,9 @@ def _respond(req, code, body, location=None):
     if location:
         headers["Location"] = location
     resp = urllib.response.addinfourl(io.BytesIO(body.encode()), headers, req.full_url, code)
-    resp.msg = "OK" if code == 200 else "Found"
+    resp.msg = {200: "OK", 302: "Found", 401: "Unauthorized", 403: "Forbidden"}.get(code, "Error")
+    if code >= 400:
+        raise urllib.error.HTTPError(req.full_url, code, resp.msg, headers, resp)
     return resp
 
 
@@ -87,10 +90,24 @@ def _fake_https_open(self, req):
     if redirect and url.startswith("https://api.spotify.com/"):
         return _respond(req, 302, "", location=redirect)
     account = auth.rsplit(" ", 1)[-1]
+    if account == "tok-EXPIRED":
+        return _respond(req, 401, '{"error": {"status": 401, "message": "The access token expired"}}')
+    if account == "tok-LIMITED":
+        return _respond(req, 429, '{"error": {"status": 429, "message": "Rate limited"}}')
     if "me/top/artists" in url:
         body = '{"items": [{"name": "%s for %s", "uri": "spotify:artist:a", "id": "a", "images": [], "genres": []}]}' % (ARTIST, account)
     elif "top-tracks" in url:
-        body = '{"tracks": [{"name": "%s for %s", "uri": "spotify:track:t", "artists": [{"name": "A"}], "album": {"name": "B"}, "duration_ms": 1}]}' % (TRACK, account)
+        # Closed to development-mode apps since March 2026.
+        return _respond(req, 403, '{"error": {"status": 403, "message": "Forbidden"}}')
+    elif "/v1/artists/" in url:
+        artist_id = urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]
+        body = '{"id": "%s", "name": "Name of %s"}' % (artist_id, artist_id)
+    elif "/v1/search" in url and "type=track" in url:
+        # One track by the requested artist, one by a namesake that must be dropped.
+        body = ('{"tracks": {"items": ['
+                '{"name": "%s for %s", "uri": "spotify:track:t", "artists": [{"id": "abc123", "name": "A"}], "album": {"name": "B"}, "duration_ms": 1},'
+                '{"name": "NAMESAKE-TRACK", "uri": "spotify:track:n", "artists": [{"id": "other", "name": "A"}], "album": {"name": "C"}, "duration_ms": 1}'
+                ']}}') % (TRACK, account)
     else:
         body = "{}"
     return _respond(req, 200, body)
