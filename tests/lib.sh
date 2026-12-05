@@ -62,7 +62,7 @@ EOF
 chmod +x "$SCRATCH/bin/curl" "$SCRATCH/bin/python3"
 
 cat >"$SCRATCH/py/sitecustomize.py" <<EOF
-import email.message, io, os, urllib.request, urllib.response
+import email.message, io, os, urllib.error, urllib.parse, urllib.request, urllib.response
 
 LOG = "$HTTP_LOG"
 ARTIST = "$PRIVATE_ARTIST"
@@ -75,7 +75,9 @@ def _respond(req, code, body, location=None):
     if location:
         headers["Location"] = location
     resp = urllib.response.addinfourl(io.BytesIO(body.encode()), headers, req.full_url, code)
-    resp.msg = "OK" if code == 200 else "Found"
+    resp.msg = {200: "OK", 302: "Found", 403: "Forbidden"}.get(code, "Error")
+    if code >= 400:
+        raise urllib.error.HTTPError(req.full_url, code, resp.msg, headers, resp)
     return resp
 
 
@@ -91,7 +93,17 @@ def _fake_https_open(self, req):
     if "me/top/artists" in url:
         body = '{"items": [{"name": "%s for %s", "uri": "spotify:artist:a", "id": "a", "images": [], "genres": []}]}' % (ARTIST, account)
     elif "top-tracks" in url:
-        body = '{"tracks": [{"name": "%s for %s", "uri": "spotify:track:t", "artists": [{"name": "A"}], "album": {"name": "B"}, "duration_ms": 1}]}' % (TRACK, account)
+        # Closed to development-mode apps since March 2026.
+        return _respond(req, 403, '{"error": {"status": 403, "message": "Forbidden"}}')
+    elif "/v1/artists/" in url:
+        artist_id = urllib.parse.urlsplit(url).path.rsplit("/", 1)[-1]
+        body = '{"id": "%s", "name": "Name of %s"}' % (artist_id, artist_id)
+    elif "/v1/search" in url and "type=track" in url:
+        # One track by the requested artist, one by a namesake that must be dropped.
+        body = ('{"tracks": {"items": ['
+                '{"name": "%s for %s", "uri": "spotify:track:t", "artists": [{"id": "abc123", "name": "A"}], "album": {"name": "B"}, "duration_ms": 1},'
+                '{"name": "NAMESAKE-TRACK", "uri": "spotify:track:n", "artists": [{"id": "other", "name": "A"}], "album": {"name": "C"}, "duration_ms": 1}'
+                ']}}') % (TRACK, account)
     else:
         body = "{}"
     return _respond(req, 200, body)

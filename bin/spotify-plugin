@@ -25,7 +25,7 @@
 #   SPOTIFY_ACCESS_TOKEN   — bearer token used directly (simplest)
 #   SPOTIFY_CLIENT_ID + SPOTIFY_CLIENT_SECRET   — client credentials flow
 #   SPOTIFY_ARTISTS        — comma-separated favourite artist names (optional)
-#   SPOTIFY_MARKET         — ISO market for top-tracks, e.g. ES (optional)
+#   SPOTIFY_MARKET         — ISO market for artist songs, e.g. ES (optional)
 set -euo pipefail
 umask 077
 
@@ -421,7 +421,7 @@ except Exception:
 }
 
 # The artist's most popular tracks. Cached per artist (multi-entry) for
-# ARTIST_CACHE_TTL. Tries `from_token` first (user tokens) then a country market.
+# ARTIST_CACHE_TTL. Found through track search by artist name (see below).
 # Like the artists cache, it belongs to the credentials that filled it.
 sp_api_top_tracks() {
   local id="${1:-}"
@@ -461,12 +461,7 @@ import os, sys
 
 token = os.environ["SPOTIFY_BEARER"]
 artist_id, market = sys.argv[1], sys.argv[2]
-markets = [market] if market else ["from_token", "US"]
-
-def fetch(m):
-    return api_get(
-        "https://api.spotify.com/v1/artists/%s/top-tracks?market=%s"
-        % (urllib.parse.quote(artist_id, safe=""), urllib.parse.quote(m, safe="")), token)
+quoted_id = urllib.parse.quote(artist_id, safe="")
 
 def track_obj(t):
     return {
@@ -477,15 +472,21 @@ def track_obj(t):
         "duration": t.get("duration_ms", 0),
     }
 
+# GET /artists/{id}/top-tracks is closed to development-mode apps, so search
+# the artist's tracks by name instead and keep only those credited to this id.
 tracks, error = [], ""
-for m in markets:
-    try:
-        data = fetch(m)
-        tracks = [track_obj(t) for t in data.get("tracks", [])][:10]
-        error = ""
-        break
-    except Exception as e:
-        error = str(e)
+try:
+    name = api_get("https://api.spotify.com/v1/artists/" + quoted_id, token).get("name", "")
+    if name:
+        url = "https://api.spotify.com/v1/search?q=%s&type=track&limit=10" % (
+            urllib.parse.quote('artist:"%s"' % name.replace('"', ""), safe=""))
+        if market:
+            url += "&market=" + urllib.parse.quote(market, safe="")
+        items = api_get(url, token).get("tracks", {}).get("items", []) or []
+        tracks = [track_obj(t) for t in items
+                  if t and any(a.get("id") == artist_id for a in t.get("artists") or [])][:10]
+except Exception as e:
+    error = str(e)
 
 out = {"tracks": tracks}
 if error:

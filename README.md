@@ -34,7 +34,7 @@ later if you want search, artists and playlists.
 | Left click launches Spotify or opens the panel; right click toggles play/pause; mouse wheel changes Spotify's volume | No |
 | Current track (title, artist, album, album art) with previous, play/pause and next | No |
 | Track search from the panel (Enter searches, Esc clears the search) | Yes |
-| *Main artists* list with each artist's most popular tracks | Yes |
+| *Main artists* list with each artist's best-known songs | Yes |
 | Your own playlists | Access token |
 
 Playback goes through MPRIS over D-Bus, so it works without a Spotify account
@@ -105,10 +105,10 @@ self-contained. You can also call it from a shell:
 | `search <query>` | Search tracks (`search -` reads the query from stdin) |
 | `playlists` | Your own playlists (needs an access token) |
 | `artists` | Main artists (favourites or top artists) |
-| `top-tracks <artist_id>` | An artist's most popular tracks |
+| `top-tracks <artist_id>` | An artist's best-known songs, found through track search |
 | `play-uri <uri>` | Play a context or track |
 | `play-tracks <uri>...` | Queue several tracks |
-| `play-artist-top <id>` | Play an artist's popular tracks |
+| `play-artist-top <id>` | Play an artist's best-known songs |
 | `open-uri <uri>` | Open a URI in the client |
 
 ## Development
@@ -135,6 +135,7 @@ handler, so they make no network requests.
 | `tests/cache-per-account.sh` | Switching or clearing credentials still shows the previous account's top artists or tracks |
 | `tests/status-album-art.sh` | `status` drops the album art URL, or passes one that is not https |
 | `tests/volume-step.sh` | `volume` leaves 0–100%, or accepts a delta that is not a small integer |
+| `tests/artist-songs.sh` | `top-tracks` calls the endpoint Spotify removed, or shows a namesake's songs |
 | `tests/playlists-user.sh` | `playlists` calls the closed featured endpoint, or shows an empty list instead of explaining a missing or rejected token |
 
 ## Uninstall
