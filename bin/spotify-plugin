@@ -24,6 +24,8 @@
 #   login           Log in to Spotify in the browser (PKCE) and keep the login,
 #                   refreshing its token when needed (needs SPOTIFY_CLIENT_ID)
 #   logout          Forget the saved login
+#   doctor          Explain what works and what is missing, with the fix for
+#                   each problem; exit 1 when something is broken
 #
 # Credentials (set via env or omarchy plugin settings), in order of use:
 #   SPOTIFY_ACCESS_TOKEN   — bearer token used directly
@@ -529,6 +531,82 @@ done(ok=True, user=str(me.get("display_name") or me.get("id") or ""))
 PY
 }
 
+# ---------------------------------------------------------------------------
+# doctor
+# ---------------------------------------------------------------------------
+WIDGET_ID="io.github.ingermanr.spotify"
+doctor_broken=0
+ok()     { printf '  ✓ %s\n' "$1"; }
+hint()   { printf '  ! %s\n' "$1"; [[ -z "${2:-}" ]] || printf '      %s\n' "$2"; }
+broken() { printf '  ✗ %s\n' "$1"; [[ -z "${2:-}" ]] || printf '      %s\n' "$2"; doctor_broken=1; }
+
+# widget_option <key>: a widget option from the panel's environment, else from
+# `omarchy bar get` when run from a shell. Only its presence is ever shown.
+widget_option() {
+  local env_value="$1" key="$2"
+  if [[ -n "$env_value" ]]; then printf '%s' "$env_value"; return 0; fi
+  command -v omarchy >/dev/null 2>&1 && omarchy bar get "$WIDGET_ID" "$key" 2>/dev/null || true
+}
+
+sp_doctor() {
+  local tool rc=0 mode
+  echo "Playback"
+  if command -v spotify >/dev/null 2>&1; then
+    ok "The Spotify client is installed"
+  else
+    broken "The Spotify client is not installed" "Install the official Spotify client, so that the spotify command exists."
+  fi
+  for tool in gdbus python3; do
+    command -v "$tool" >/dev/null 2>&1 \
+      || broken "$tool is missing" "Install it: gdbus comes with glib2, python3 with python."
+  done
+  # Same test as status: Spotify answers its MPRIS Metadata.
+  if command -v gdbus >/dev/null 2>&1 && [[ -n "$(gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method org.freedesktop.DBus.Properties.Get "$DBUS_IFACE" Metadata 2>/dev/null)" ]]; then
+    ok "Spotify is running"
+  else
+    hint "Spotify is not running" "Start it, or click the Spotify icon on the bar."
+  fi
+
+  echo
+  echo "Search, artists and playlists (optional)"
+  for tool in curl jq xdg-open; do
+    command -v "$tool" >/dev/null 2>&1 \
+      || broken "$tool is missing" "Install it: search, artists, playlists and the login need it."
+  done
+
+  SPOTIFY_CLIENT_ID=$(widget_option "$SPOTIFY_CLIENT_ID" spotifyClientId)
+  if [[ -n "$SPOTIFY_CLIENT_ID" ]]; then
+    ok "Spotify Client ID is set"
+  else
+    hint "Spotify Client ID is not set" "Create an app at https://developer.spotify.com/dashboard with the Redirect URI http://127.0.0.1:8888/callback, then run:
+      omarchy bar set $WIDGET_ID spotifyClientId <client-id>"
+  fi
+
+  SPOTIFY_ACCESS_TOKEN=$(widget_option "$SPOTIFY_ACCESS_TOKEN" spotifyAccessToken)
+  if [[ -n "$SPOTIFY_ACCESS_TOKEN" ]]; then
+    hint "Spotify Access Token is set" "It is used instead of the login and stops working when it expires. To use the login, run:
+      omarchy bar set $WIDGET_ID spotifyAccessToken ''"
+  fi
+
+  if [[ ! -f "$LOGIN_FILE" ]]; then
+    hint "Not logged in" "Open the panel and click Log in to Spotify under Playlists."
+    if ! python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 8888))' 2>/dev/null; then
+      hint "Port 8888 is in use" "The login listens there for Spotify's answer: close what uses it first."
+    fi
+  elif mode=$(stat -c %a "$LOGIN_FILE") && (( 8#$mode & 8#077 )); then
+    broken "The login file can be read by other users" "Run: chmod 600 $LOGIN_FILE"
+  else
+    login_access_token >/dev/null || rc=$?
+    case "$rc" in
+      0) ok "Logged in to Spotify (the access token renews on its own)" ;;
+      3) broken "Spotify ended your login" "Log in to Spotify again from the panel, under Playlists." ;;
+      4) hint "Could not reach Spotify to check the login" "Check your connection and run doctor again." ;;
+      *) broken "The saved login is damaged" "Run: $0 logout, then log in again from the panel." ;;
+    esac
+  fi
+  return "$doctor_broken"
+}
+
 sp_logout() {
   rm -f -- "$LOGIN_FILE" "$LOGIN_FILE.lock" "$LOGIN_FILE.tmp"
   echo '{"ok": true}'
@@ -905,6 +983,9 @@ case "$cmd" in
     ;;
   logout)
     sp_logout
+    ;;
+  doctor)
+    sp_doctor
     ;;
   open-uri)
     # Open a Spotify URI in the client (e.g. spotify:track:xxxx)

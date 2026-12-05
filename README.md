@@ -77,6 +77,15 @@ opening the item in the Spotify client.
 > A new Spotify app runs in development mode: only its owner and up to five
 > accounts added under **User Management** in the app settings can log in.
 
+### Something not working?
+
+Run `doctor`: it checks playback and the Spotify setup, and prints the fix for
+each problem it finds.
+
+```bash
+~/.config/omarchy/plugins/io.github.ingermanr.spotify/bin/spotify-plugin doctor
+```
+
 ### Log out
 
 ```bash
@@ -153,6 +162,7 @@ self-contained. You can also call it from a shell:
 | `open-uri <uri>` | Open a URI in the client |
 | `login` | Log in to Spotify in the browser and keep the login (needs `SPOTIFY_CLIENT_ID`) |
 | `logout` | Forget the saved login |
+| `doctor` | Check playback and the Spotify setup and explain how to fix what is missing; exits 1 when something is broken |
 
 ## Development
 
@@ -177,6 +187,7 @@ handler, so they make no network requests.
 | `tests/credentials-stay-on-origin.sh` | `curl` loads `~/.curlrc`, uses anything but HTTPS, or a redirect sends the token to another origin |
 | `tests/cache-per-account.sh` | Switching or clearing credentials still shows the previous account's top artists or tracks |
 | `tests/status-album-art.sh` | `status` drops the album art URL, or passes one that is not from Spotify's image CDN |
+| `tests/doctor.sh` | `doctor` misses a missing client, option or broken login, prints a credential, or fails on something optional |
 | `tests/status-progress.sh` | `status` drops the playback position or track length, or passes a malformed or negative one |
 | `tests/bounded-responses.sh` | A Spotify answer is read past 2 MiB or 10 seconds, or a `curl` call has no size and time cap |
 | `tests/volume-step.sh` | `volume` leaves 0–100%, or accepts a delta that is not a small integer |
@@ -190,6 +201,7 @@ handler, so they make no network requests.
 ### Unreleased
 
 - Progress bar with elapsed and total time in the panel.
+- `doctor` command that explains what is missing and how to fix it.
 
 ### 1.2.0
 
