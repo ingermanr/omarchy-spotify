@@ -15,7 +15,8 @@
 # The fake token endpoint (accounts.spotify.com/api/token) answers the login
 # code CODE-OK with tok-NEW/ref-NEW, rejects the refresh token ref-REVOKED with
 # 400 invalid_grant, and refreshes any other one to tok-REFRESHED/ref-ROTATED.
-# Token request bodies are recorded in HTTP_LOG. The xdg-open shim plays the
+# Token request bodies are recorded in HTTP_LOG. The bearer tok-HUGE gets a
+# 3 MB answer and tok-SLOW one that trickles in over about 30 seconds. The xdg-open shim plays the
 # browser: it calls the login's redirect URI back with code CODE-OK.
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -102,6 +103,24 @@ def _respond(req, code, body, location=None):
     return resp
 
 
+class _Trickle(io.RawIOBase):
+    # A body that arrives one small chunk per 0.5 s, for about 30 s in total.
+    def __init__(self):
+        self.left = 60
+
+    def readable(self):
+        return True
+
+    def readinto(self, buf):
+        if self.left == 0:
+            return 0
+        time.sleep(0.5)
+        self.left -= 1
+        data = b" " * min(len(buf), 16)
+        buf[:len(data)] = data
+        return len(data)
+
+
 def _fake_https_open(self, req):
     url = req.full_url
     auth = req.get_header("Authorization") or ""
@@ -123,6 +142,14 @@ def _fake_https_open(self, req):
     if redirect and url.startswith("https://api.spotify.com/"):
         return _respond(req, 302, "", location=redirect)
     account = auth.rsplit(" ", 1)[-1]
+    if account == "tok-HUGE":
+        return _respond(req, 200, '{"pad": "%s"}' % ("x" * 3000000))
+    if account == "tok-SLOW":
+        headers = email.message.Message()
+        headers["Content-Type"] = "application/json"
+        resp = urllib.response.addinfourl(io.BufferedReader(_Trickle()), headers, url, 200)
+        resp.msg = "OK"
+        return resp
     if account == "tok-EXPIRED":
         return _respond(req, 401, '{"error": {"status": 401, "message": "The access token expired"}}')
     if account == "tok-LIMITED":

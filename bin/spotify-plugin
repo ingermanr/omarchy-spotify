@@ -7,7 +7,7 @@
 # without Spotify running, but need API credentials.
 #
 # Commands:
-#   status          JSON with running/playing/title/artist/album/art
+#   status          JSON with running/playing/title/artist/album/art (i.scdn.co only)
 #   play-pause | next | previous | play | pause   D-Bus action
 #   volume <delta>  Nudge the volume by delta points (-100..100), clamped to 0..100%
 #   launch          Start Spotify if not running
@@ -134,9 +134,10 @@ title = extract_str(metadata, "xesam:title")
 artists = extract_str_list(metadata, "xesam:artist")
 artist = ", ".join(artists) if artists else ""
 album = extract_str(metadata, "xesam:album")
-# Only remote https art: the panel must never load local files named by the player.
+# Only art from Spotify's image CDN: the panel must never load local files or
+# arbitrary hosts named by the player.
 art = extract_str(metadata, "mpris:artUrl")
-if not art.startswith("https://"):
+if not art.startswith("https://i.scdn.co/"):
     art = ""
 playing = "Playing" in status
 
@@ -208,10 +209,12 @@ curl_config_quote() {
 #                 certificate checks (insecure) or forward credentials on
 #                 redirects (location-trusted)
 #   --proto       HTTPS only, for the request and for any redirect
+#   --max-filesize / --max-time   at most 2 MiB and 10 s per transfer, so a
+#                 huge or stalled answer cannot hold memory or the helper
 # and reads its credentials and URL as a config on stdin. Redirects are never
 # followed (no -L).
 sp_curl() {
-  curl -q --proto =https --proto-redir =https --config - "$@"
+  curl -q --proto =https --proto-redir =https --max-filesize 2097152 --max-time 10 --config - "$@"
 }
 
 # curl with a bearer token header and the URL read from stdin, restricted to
@@ -229,7 +232,34 @@ curl_bearer() {
 # api.spotify.com only, and redirects refused, because urllib would otherwise
 # resend the Authorization header to wherever a response redirects.
 SP_PY_HTTP=$(cat <<'PY'
-import json, os, ssl, urllib.parse, urllib.request
+import json, os, ssl, time, urllib.parse, urllib.request
+
+# Answers are read with a size cap and an overall deadline: the socket timeout
+# alone applies to each read, so a trickling answer could last forever.
+MAX_BODY = 2 * 1024 * 1024
+DEADLINE = 10
+
+class ResponseTooLarge(ValueError):
+    pass
+
+class ResponseTooSlow(TimeoutError):
+    pass
+
+def _read_json(r, started):
+    # read1 returns what has arrived; read(n) would wait for all n bytes.
+    read = getattr(r, "read1", r.read)
+    chunks, size = [], 0
+    while True:
+        if time.monotonic() - started > DEADLINE:
+            raise ResponseTooSlow()
+        chunk = read(65536)
+        if not chunk:
+            break
+        size += len(chunk)
+        if size > MAX_BODY:
+            raise ResponseTooLarge()
+        chunks.append(chunk)
+    return json.loads(b"".join(chunks))
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -244,8 +274,9 @@ def api_get(url, token):
         raise ValueError("refusing to send credentials to %s" % parts.netloc)
     req = urllib.request.Request(
         url, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
-    with _opener.open(req, timeout=10) as r:
-        return json.load(r)
+    started = time.monotonic()
+    with _opener.open(req, timeout=5) as r:
+        return _read_json(r, started)
 
 def token_post(fields):
     # Spotify's token endpoint; the form body carries codes and refresh tokens.
@@ -253,8 +284,9 @@ def token_post(fields):
         "https://accounts.spotify.com/api/token",
         data=urllib.parse.urlencode(fields).encode(),
         headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
-    with _opener.open(req, timeout=10) as r:
-        return json.load(r)
+    started = time.monotonic()
+    with _opener.open(req, timeout=5) as r:
+        return _read_json(r, started)
 
 def save_private(path, data):
     # Readable by the owner only, and replaced atomically so readers never see
@@ -270,6 +302,10 @@ def save_private(path, data):
     os.replace(tmp, path)
 
 def api_error(e):
+    if isinstance(e, ResponseTooLarge):
+        return "Spotify's answer was too large."
+    if isinstance(e, ResponseTooSlow):
+        return "Spotify took too long to answer."
     code = getattr(e, "code", None)
     if code == 401:
         return "Spotify rejected the access token. It may have expired."

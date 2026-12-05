@@ -36,10 +36,11 @@ expect "title still reported" title "Song T"
 expect "artist still reported" artist "Artist A"
 expect "album still reported" album "Album B"
 
-for bad in "file:///etc/passwd" "http://i.scdn.co/image/abc" "data:image/png;base64,AAAA"; do
+for bad in "file:///etc/passwd" "http://i.scdn.co/image/abc" "data:image/png;base64,AAAA" \
+    "https://example.com/huge.jpg" "https://i.scdn.co.example.com/image/abc"; do
   fake_gdbus "$bad"
   run "$HELPER" status
-  expect "non-https art is dropped ($bad)" art ""
+  expect "art not from the Spotify CDN is dropped ($bad)" art ""
 done
 
 fake_gdbus ""
@@ -47,4 +48,4 @@ run "$HELPER" status
 expect "missing art" art ""
 expect "title without art" title "Song T"
 
-finish "status exposes https album art only"
+finish "status exposes album art from the Spotify CDN only"

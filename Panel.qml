@@ -30,8 +30,12 @@ Panel {
   readonly property string title: running ? (status.title || "") : ""
   readonly property string artist: running ? (status.artist || "") : ""
   readonly property string album: running ? (status.album || "") : ""
-  // Album art from MPRIS; the helper already drops anything that is not https.
-  readonly property string art: running && /^https:\/\//.test(status.art || "") ? status.art : ""
+  // Album art from MPRIS, only from Spotify's image CDN (the helper filters it
+  // too), so the shared shell never downloads from a host the player names.
+  readonly property string art: running && /^https:\/\/i\.scdn\.co\//.test(status.art || "")
+      && status.art !== stalledArt ? status.art : ""
+  // Art whose download passed its deadline; dropping it aborts the transfer.
+  property string stalledArt: ""
 
   // ---------- Settings ----------
   readonly property int refreshIntervalSec: {
@@ -550,6 +554,12 @@ Panel {
               sourceSize.width: width * 2
               sourceSize.height: height * 2
               opacity: root.playing ? 1 : 0.6
+            }
+
+            Timer {
+              interval: 10000
+              running: heroCover.status === Image.Loading
+              onTriggered: root.stalledArt = root.art
             }
           }
 
