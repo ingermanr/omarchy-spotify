@@ -14,7 +14,7 @@
 <p align="center">
   <img src="preview.png" alt="Spotify panel open from the Omarchy bar, showing the current track, playback controls, track search, main artists and playlists" width="349">
   <br>
-  <sub>The panel before API credentials are set: playback already works, search and lists ask for credentials.</sub>
+  <sub>The panel right after install: playback already works; search, artists and playlists wait for the Spotify setup.</sub>
 </p>
 
 ## Install
@@ -23,65 +23,75 @@
 omarchy plugin add https://github.com/ingermanr/omarchy-spotify --enable
 ```
 
-That is all you need for playback control. Add [API credentials](#spotify-api-credentials)
-later if you want search, artists and playlists.
+Playback control works right away. Search, artists and playlists are optional
+and need a one-time [Spotify setup](#set-up-search-artists-and-playlists).
 
-## Features
+## What you get
 
-| Feature | Needs credentials |
-| --- | --- |
-| Bar icon that reflects state: dimmed when Spotify is closed, normal when paused, bright while playing | No |
-| Left click launches Spotify or opens the panel; right click toggles play/pause; mouse wheel changes Spotify's volume | No |
-| Current track (title, artist, album, album art) with previous, play/pause and next | No |
-| Track search from the panel (Enter searches, Esc clears the search) | Yes |
-| *Main artists* list with each artist's best-known songs | Yes |
-| Your own playlists, with a *Log in to Spotify* button that keeps you logged in | Client ID and login |
+| | Ready after install | After the Spotify setup |
+| --- | :---: | :---: |
+| Bar icon: dimmed when Spotify is closed, normal when paused, bright while playing | ✓ | ✓ |
+| Left click opens the panel (or launches Spotify); right click plays/pauses; mouse wheel changes the volume | ✓ | ✓ |
+| Current track with title, artist, album and album art; previous, play/pause, next | ✓ | ✓ |
+| Track search (Enter searches, Esc clears) | | ✓ |
+| *Main artists*, each with its best-known songs | | ✓ |
+| Your own playlists | | ✓ |
 
-Playback goes through MPRIS over D-Bus, so it works without a Spotify account
-or developer app. Search, artists and playlists use the Spotify Web API.
+Playback talks to the Spotify client on your desktop (MPRIS over D-Bus), so it
+needs no account setup. The other features use the Spotify Web API, which
+needs a Spotify developer app and your login.
 
 ## Requirements
 
 - Omarchy Quattro (4.x) with the `omarchy plugin` commands
 - The official Spotify client, installed as `spotify`
 - `curl`, `jq`, `python3` and `gdbus` (part of `glib2`)
+- For search, artists and playlists only: a **Spotify Premium** account.
+  Spotify requires it for the owner of a developer app.
 
-## Spotify API credentials
+## Set up search, artists and playlists
 
-1. Create an app at <https://developer.spotify.com/dashboard>.
-2. Copy its **Client ID** and **Client Secret**.
-3. Set them as widget options:
+Do this once. Skip it if you only want playback control.
+
+1. **Create a Spotify app** at <https://developer.spotify.com/dashboard>.
+   - Under **Redirect URIs**, add exactly `http://127.0.0.1:8888/callback`.
+   - Under **Which API/SDKs are you planning to use?**, choose *Web API*.
+2. **Give the widget your app's Client ID** (it is shown on the app's page and
+   is not a secret):
 
    ```bash
    omarchy bar set io.github.ingermanr.spotify spotifyClientId <client-id>
-   omarchy bar set io.github.ingermanr.spotify spotifyClientSecret <client-secret>
    ```
 
-> [!WARNING]
-> These values are stored in plain text in `~/.config/omarchy/shell.json`.
-> Use a dedicated Spotify app for this widget and do not reuse a secret you
-> keep anywhere sensitive.
+3. **Log in**: open the panel from the bar and click **Log in to Spotify**
+   under *Playlists*. Accept in the browser that opens.
 
-### Log in for your playlists
+That is it: search, *Main artists* (your top artists, or the ones you choose
+in [`favoriteArtists`](#settings)) and your playlists now load. You stay
+logged in, even after a reboot, because the panel renews the access token on
+its own. While logged in, *Play* also starts playback directly instead of
+opening the item in the Spotify client.
 
-The *Playlists* section lists your own playlists, so it needs you logged in:
-Spotify no longer offers featured playlists to new developer apps.
+> [!NOTE]
+> A new Spotify app runs in development mode: only its owner and up to five
+> accounts added under **User Management** in the app settings can log in.
 
-1. In your Spotify app settings, add `http://127.0.0.1:8888/callback` as a
-   **Redirect URI**. While the app is in development mode, also add your
-   account under **User Management**.
-2. Set *Spotify Client ID* (`spotifyClientId`, see above).
-3. Open the panel and click **Log in to Spotify** under *Playlists*, then
-   accept in the browser.
+### Log out
 
-The login lasts until you revoke it: the panel renews its access token when it
-expires. Being logged in also loads your top artists and lets *Play* start
-playback directly instead of opening the item in the Spotify client. To log
-out, run `spotify-plugin logout` (see [Command-line helper](#command-line-helper)).
+```bash
+~/.config/omarchy/plugins/io.github.ingermanr.spotify/bin/spotify-plugin logout
+```
 
-Instead of logging in, you can paste a bearer token into *Spotify Access
-Token*; it wins over the login, but stops working when it expires (after an
-hour for Spotify user tokens).
+You can also revoke the login from your Spotify account's *Manage apps* page.
+
+### Other ways to connect (advanced)
+
+You do not need these if you logged in.
+
+| Option | What it gives you | Limits |
+| --- | --- | --- |
+| `spotifyClientSecret` (with the Client ID) | Search and the artists in `favoriteArtists` | No playlists or top artists: those need a login. The secret is stored in plain text in `~/.config/omarchy/shell.json`, so use a dedicated app. |
+| `spotifyAccessToken` | Everything the login gives | Spotify user tokens expire after an hour and are not renewed. It wins over the login while set. |
 
 ## Settings
 
@@ -91,9 +101,9 @@ Change them with `omarchy bar set io.github.ingermanr.spotify <key> <value>`.
 | --- | --- | --- |
 | `refreshIntervalSec` | `5` | Status polling interval in seconds (2–300). |
 | `favoriteArtists` | empty | Comma-separated artists for the *Main artists* list. Empty uses your personal top artists when you are logged in. |
-| `spotifyClientId` | empty | Spotify app Client ID. |
-| `spotifyClientSecret` | empty | Spotify app Client Secret, stored in plain text. |
-| `spotifyAccessToken` | empty | Optional bearer token used instead of the login and the client credentials flow. |
+| `spotifyClientId` | empty | Spotify app Client ID, needed to log in. |
+| `spotifyClientSecret` | empty | Optional. Spotify app Client Secret, for search without logging in. Stored in plain text. |
+| `spotifyAccessToken` | empty | Optional. A bearer token used instead of the login; it is not renewed. |
 
 ## Security
 
@@ -196,7 +206,9 @@ handler, so they make no network requests.
 omarchy plugin remove io.github.ingermanr.spotify
 ```
 
-This deletes the plugin folder. Cached data clears on logout.
+This deletes the plugin folder. If you logged in, log out first (see
+[Log out](#log-out)) or delete `~/.local/state/omarchy-spotify/`, which holds
+the login. Cached data clears when you log out of your desktop session.
 
 ## License
 
