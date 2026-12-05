@@ -139,6 +139,24 @@ handler, so they make no network requests.
 | `tests/clear-messages.sh` | A message names environment variables instead of plugin settings, or an API failure shows as a raw HTTP or parse error |
 | `tests/playlists-user.sh` | `playlists` calls the closed featured endpoint, or shows an empty list instead of explaining a missing or rejected token |
 
+## Changelog
+
+### 1.1.0
+
+- Album art in the panel.
+- Mouse wheel over the bar icon changes Spotify's volume.
+- Esc clears the search before closing the panel.
+- *Playlists* lists your own playlists (needs an access token); Spotify closed
+  featured playlists to new developer apps.
+- Artist songs come from track search, since Spotify removed the top tracks
+  endpoint.
+- Messages name the plugin setting to fill in, and explain expired tokens,
+  denied requests, rate limits and network errors.
+
+### 1.0.0
+
+- First release.
+
 ## Uninstall
 
 ```bash

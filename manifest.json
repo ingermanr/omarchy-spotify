@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.ingermanr.spotify",
   "name": "Spotify",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "ingermanr",
   "license": "MIT",
   "description": "Control Spotify from the Omarchy bar: play/pause, next/previous, current track, track search, main artists, and playlists.",
@@ -43,14 +43,14 @@
         "type": "string",
         "label": "Spotify Client ID",
         "defaultValue": "",
-        "description": "Required for search and playlists. Get it from https://developer.spotify.com/dashboard"
+        "description": "Required for search and Main artists unless you set an access token. Get it from https://developer.spotify.com/dashboard"
       },
       {
         "key": "spotifyClientSecret",
         "type": "string",
         "label": "Spotify Client Secret",
         "defaultValue": "",
-        "description": "Required for search and playlists. Stored in plain text in your Omarchy shell config."
+        "description": "Required for search and Main artists unless you set an access token. Stored in plain text in your Omarchy shell config."
       },
       {
         "key": "spotifyAccessToken",
