@@ -33,6 +33,7 @@ and need a one-time [Spotify setup](#set-up-search-artists-and-playlists).
 | Bar icon: dimmed when Spotify is closed, normal when paused, bright while playing | ✓ | ✓ |
 | Left click opens the panel (or launches Spotify); right click plays/pauses; mouse wheel changes the volume | ✓ | ✓ |
 | Current track with title, artist, album and album art; previous, play/pause, next | ✓ | ✓ |
+| Progress bar with elapsed and total time | ✓ | ✓ |
 | Track search (Enter searches, Esc clears) | | ✓ |
 | *Main artists*, each with its best-known songs | | ✓ |
 | Your own playlists | | ✓ |
@@ -138,7 +139,7 @@ self-contained. You can also call it from a shell:
 
 | Command | Description |
 | --- | --- |
-| `status` | JSON with running, playing, title, artist, album and album art URL (Spotify CDN only) |
+| `status` | JSON with running, playing, title, artist, album, album art URL (Spotify CDN only), and position and length in milliseconds |
 | `play-pause` · `play` · `pause` · `next` · `previous` | Playback control |
 | `volume <delta>` | Change the volume by `delta` points (-100 to 100), kept within 0–100% |
 | `launch` | Start Spotify if it is not running |
@@ -176,6 +177,7 @@ handler, so they make no network requests.
 | `tests/credentials-stay-on-origin.sh` | `curl` loads `~/.curlrc`, uses anything but HTTPS, or a redirect sends the token to another origin |
 | `tests/cache-per-account.sh` | Switching or clearing credentials still shows the previous account's top artists or tracks |
 | `tests/status-album-art.sh` | `status` drops the album art URL, or passes one that is not from Spotify's image CDN |
+| `tests/status-progress.sh` | `status` drops the playback position or track length, or passes a malformed or negative one |
 | `tests/bounded-responses.sh` | A Spotify answer is read past 2 MiB or 10 seconds, or a `curl` call has no size and time cap |
 | `tests/volume-step.sh` | `volume` leaves 0–100%, or accepts a delta that is not a small integer |
 | `tests/artist-songs.sh` | `top-tracks` calls the endpoint Spotify removed, or shows a namesake's songs |
@@ -184,6 +186,10 @@ handler, so they make no network requests.
 | `tests/playlists-user.sh` | `playlists` calls the closed featured endpoint, or shows an empty list instead of explaining a missing or rejected token |
 
 ## Changelog
+
+### Unreleased
+
+- Progress bar with elapsed and total time in the panel.
 
 ### 1.2.0
 

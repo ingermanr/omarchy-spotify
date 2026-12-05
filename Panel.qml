@@ -37,6 +37,26 @@ Panel {
   // Art whose download passed its deadline; dropping it aborts the transfer.
   property string stalledArt: ""
 
+  // Progress: status gives the position when it was read; between polls the
+  // panel advances it locally while playing, so the bar moves every second.
+  readonly property int lengthMs: running ? Math.max(0, status.length_ms || 0) : 0
+  property double statusStampMs: 0
+  property double nowMs: 0
+  readonly property int elapsedMs: {
+    if (!running || lengthMs <= 0) return 0
+    var pos = Math.max(0, status.position_ms || 0)
+    if (playing) pos += Math.max(0, nowMs - statusStampMs)
+    return Math.min(lengthMs, pos)
+  }
+
+  function formatTime(ms) {
+    var total = Math.floor(ms / 1000)
+    var h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), sec = total % 60
+    var ss = (sec < 10 ? "0" : "") + sec
+    if (h > 0) return h + ":" + (m < 10 ? "0" : "") + m + ":" + ss
+    return m + ":" + ss
+  }
+
   // ---------- Settings ----------
   readonly property int refreshIntervalSec: {
     var n = parseInt(String(setting("refreshIntervalSec", 5)), 10)
@@ -120,6 +140,8 @@ Panel {
     var parsed = null
     try { parsed = JSON.parse(String(raw).trim()) } catch (e) { parsed = null }
     status = parsed && typeof parsed === "object" ? parsed : { running: false }
+    statusStampMs = Date.now()
+    nowMs = statusStampMs
     statusLoaded = true
   }
 
@@ -460,6 +482,17 @@ Panel {
     }
   }
 
+  // Advance the progress bar between polls while it is on screen. Each tick
+  // is scheduled for just after the next whole second of the track, so the
+  // shown time changes when the real one does instead of up to a second late
+  // (a running Timer restarts when its interval changes).
+  Timer {
+    interval: 1000 - root.elapsedMs % 1000 + 20
+    running: root.opened && root.playing && root.lengthMs > 0
+    repeat: true
+    onTriggered: root.nowMs = Date.now()
+  }
+
   // Poll faster while the panel is open; never overlaps (refresh() queues).
   Timer {
     interval: root.opened ? 3000 : root.refreshIntervalSec * 1000
@@ -591,6 +624,51 @@ Panel {
               font.pixelSize: Style.font.bodySmall
               elide: Text.ElideRight
               width: parent.width
+            }
+          }
+        }
+
+        // ---------- Progress ----------
+        Column {
+          visible: root.lengthMs > 0
+          width: parent.width
+          spacing: Style.space(4)
+
+          Rectangle {
+            width: parent.width
+            height: Style.space(3)
+            radius: height / 2
+            color: Qt.alpha(root.foreground, 0.2)
+
+            Rectangle {
+              width: parent.width * Math.min(1, root.elapsedMs / root.lengthMs)
+              height: parent.height
+              radius: parent.radius
+              color: root.foreground
+            }
+          }
+
+          Item {
+            width: parent.width
+            implicitHeight: progressElapsed.implicitHeight
+
+            Text {
+              id: progressElapsed
+              anchors.left: parent.left
+              textFormat: Text.PlainText
+              text: root.formatTime(root.elapsedMs)
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+
+            Text {
+              anchors.right: parent.right
+              textFormat: Text.PlainText
+              text: root.formatTime(root.lengthMs)
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
             }
           }
         }

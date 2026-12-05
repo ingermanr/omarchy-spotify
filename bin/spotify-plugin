@@ -8,6 +8,7 @@
 #
 # Commands:
 #   status          JSON with running/playing/title/artist/album/art (i.scdn.co only)
+#                   and position_ms/length_ms for the progress bar
 #   play-pause | next | previous | play | pause   D-Bus action
 #   volume <delta>  Nudge the volume by delta points (-100..100), clamped to 0..100%
 #   launch          Start Spotify if not running
@@ -93,7 +94,7 @@ print(round(v, 4))
     --method org.freedesktop.DBus.Properties.Set "$DBUS_IFACE" Volume "<$next>" >/dev/null 2>&1 || true
 }
 
-# Returns JSON: {running, playing, title, artist, album, art}
+# Returns JSON: {running, playing, title, artist, album, art, position_ms, length_ms}
 dbus_get_metadata() {
   python3 - <<'PY'
 import subprocess, json, re, sys
@@ -141,13 +142,22 @@ if not art.startswith("https://i.scdn.co/"):
     art = ""
 playing = "Playing" in status
 
+def micros_to_ms(m):
+    # MPRIS times are microseconds; anything missing or negative is 0.
+    return int(m.group(1)) // 1000 if m and int(m.group(1)) > 0 else 0
+
+length_ms = micros_to_ms(re.search(r"'mpris:length': <u?int64 (-?\d+)>", metadata))
+position_ms = micros_to_ms(re.search(r"<int64 (-?\d+)>", gdbus_get("Position")))
+
 print(json.dumps({
     "running": True,
     "playing": playing,
     "title": title,
     "artist": artist,
     "album": album,
-    "art": art
+    "art": art,
+    "position_ms": position_ms,
+    "length_ms": length_ms
 }))
 PY
 }
