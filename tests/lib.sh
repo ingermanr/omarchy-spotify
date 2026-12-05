@@ -75,7 +75,7 @@ def _respond(req, code, body, location=None):
     if location:
         headers["Location"] = location
     resp = urllib.response.addinfourl(io.BytesIO(body.encode()), headers, req.full_url, code)
-    resp.msg = {200: "OK", 302: "Found", 403: "Forbidden"}.get(code, "Error")
+    resp.msg = {200: "OK", 302: "Found", 401: "Unauthorized", 403: "Forbidden"}.get(code, "Error")
     if code >= 400:
         raise urllib.error.HTTPError(req.full_url, code, resp.msg, headers, resp)
     return resp
@@ -90,6 +90,10 @@ def _fake_https_open(self, req):
     if redirect and url.startswith("https://api.spotify.com/"):
         return _respond(req, 302, "", location=redirect)
     account = auth.rsplit(" ", 1)[-1]
+    if account == "tok-EXPIRED":
+        return _respond(req, 401, '{"error": {"status": 401, "message": "The access token expired"}}')
+    if account == "tok-LIMITED":
+        return _respond(req, 429, '{"error": {"status": 429, "message": "Rate limited"}}')
     if "me/top/artists" in url:
         body = '{"items": [{"name": "%s for %s", "uri": "spotify:artist:a", "id": "a", "images": [], "genres": []}]}' % (ARTIST, account)
     elif "top-tracks" in url:

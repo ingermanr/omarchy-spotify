@@ -136,6 +136,7 @@ handler, so they make no network requests.
 | `tests/status-album-art.sh` | `status` drops the album art URL, or passes one that is not https |
 | `tests/volume-step.sh` | `volume` leaves 0–100%, or accepts a delta that is not a small integer |
 | `tests/artist-songs.sh` | `top-tracks` calls the endpoint Spotify removed, or shows a namesake's songs |
+| `tests/clear-messages.sh` | A message names environment variables instead of plugin settings, or an API failure shows as a raw HTTP or parse error |
 | `tests/playlists-user.sh` | `playlists` calls the closed featured endpoint, or shows an empty list instead of explaining a missing or rejected token |
 
 ## Uninstall

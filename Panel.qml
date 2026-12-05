@@ -827,7 +827,7 @@ Panel {
 
                   Text {
                     visible: root.topTracksLoading === artistDelegate.artistId
-                    text: "Loading popular tracks…"
+                    text: "Loading songs…"
                     color: root.dim
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
@@ -838,7 +838,7 @@ Panel {
                   Text {
                     visible: root.topTracksLoading !== artistDelegate.artistId
                       && artistDelegate.expandedTracks.length === 0
-                    text: "No popular tracks available."
+                    text: "No songs found for this artist."
                     color: root.dim
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
@@ -881,8 +881,8 @@ Panel {
           Text {
             visible: root.artists.length === 0
             text: root.favoriteArtists !== ""
-              ? "No artists found. Configure Spotify API credentials to resolve them."
-              : "Tip: set Main artists in plugin settings (e.g. Radiohead, Portishead), or use a user token to load your Spotify top artists."
+              ? "None of your Main artists were found on Spotify."
+              : "Tip: set Main artists in the plugin settings (e.g. Radiohead, Portishead), or a Spotify Access Token to load your top artists."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
