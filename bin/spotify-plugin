@@ -13,7 +13,7 @@
 #   launch          Start Spotify if not running
 #   search <query>  Search tracks via Spotify Web API (needs credentials)
 #   search -        Same, reading the query from the first line of stdin
-#   playlists       List featured playlists via Spotify Web API (needs credentials)
+#   playlists       List your own playlists via Spotify Web API (needs a user token)
 #   artists         List main artists: the configured favourites resolved via
 #                   search, or your top artists when no favourites are set
 #   top-tracks <id> The artist's most popular tracks (cached per artist)
@@ -281,21 +281,44 @@ except Exception:
 '
 }
 
+# The user's own playlists. Spotify closed featured playlists to new apps in
+# November 2024, and /me endpoints need a user token: client credentials can
+# never read them, so they get an explanation instead of a request.
+PLAYLISTS_NEED_TOKEN="Your playlists need a Spotify Access Token (a user token) in the plugin settings. Client ID and Secret alone cannot read them."
+
+user_access_token() {
+  local t
+  if [[ -n "${SPOTIFY_ACCESS_TOKEN:-}" ]]; then
+    echo "$SPOTIFY_ACCESS_TOKEN"; return 0
+  fi
+  if [[ -f "$TOKEN_FILE" ]] && t=$(jq -r '.access_token // empty' "$TOKEN_FILE" 2>/dev/null) && [[ -n "$t" ]]; then
+    echo "$t"; return 0
+  fi
+  return 1
+}
+
 sp_api_playlists() {
-  local token
-  token=$(get_access_token) || { echo '{"error": "Spotify API credentials not configured. Set SPOTIFY_ACCESS_TOKEN or SPOTIFY_CLIENT_ID/SECRET."}'; return 1; }
-  local payload
-  payload=$(curl_bearer "$token" \
-    "https://api.spotify.com/v1/browse/featured-playlists?limit=12" -fsS -m 10 2>/dev/null) || true
+  local token payload
+  if ! token=$(user_access_token); then
+    jq -cn --arg e "$PLAYLISTS_NEED_TOKEN" '{playlists: [], error: $e}'
+    return 0
+  fi
+  if ! payload=$(curl_bearer "$token" \
+    "https://api.spotify.com/v1/me/playlists?limit=20" -fsS -m 10 2>/dev/null); then
+    echo '{"playlists": [], "error": "Could not load your playlists. The access token may have expired or lack the playlist-read-private scope."}'
+    return 0
+  fi
   printf '%s' "$payload" | python3 -c '
 import json, sys
 try:
     data = json.loads(sys.stdin.read())
     playlists = []
-    for p in data.get("playlists", {}).get("items", []):
+    for p in data.get("items", []) or []:
+        if not p:
+            continue
         playlists.append({
             "name": p.get("name", ""),
-            "owner": p.get("owner", {}).get("display_name", "Spotify"),
+            "owner": (p.get("owner") or {}).get("display_name", ""),
             "uri": p.get("uri", ""),
             "id": p.get("id", "")
         })

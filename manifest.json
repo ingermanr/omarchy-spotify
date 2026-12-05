@@ -57,7 +57,7 @@
         "type": "string",
         "label": "Spotify Access Token",
         "defaultValue": "",
-        "description": "Optional bearer token used directly for Spotify API calls instead of client credentials flow."
+        "description": "Optional user token used directly for Spotify API calls instead of the client credentials flow. Needed to show your own playlists and top artists."
       }
     ]
   }

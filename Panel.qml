@@ -8,7 +8,8 @@ import qs.Ui
 
 // Spotify bar widget + popup panel. Playback control goes through the official
 // Spotify client via Mpris/D-Bus (no account needed). Track search and
-// playlists use the Spotify Web API (needs Client ID/Secret or an access token).
+// playlists use the Spotify Web API (Client ID/Secret or an access token; your
+// playlists need an access token).
 // All work goes through the `bin/spotify-plugin` helper shipped with this
 // plugin; this file only polls status and triggers actions.
 Panel {
@@ -68,6 +69,7 @@ Panel {
 
   property var searchResults: []
   property var playlists: []
+  property string playlistsError: ""
   property var artists: []
   property var topTracks: ({})
   property string expandedArtist: ""
@@ -194,6 +196,7 @@ Panel {
     errorText = ""
     searchResults = []
     playlists = []
+    playlistsError = ""
     artists = []
     topTracks = ({})
     expandedArtist = ""
@@ -207,6 +210,7 @@ Panel {
     try { parsed = JSON.parse(String(raw).trim()) } catch (e) { parsed = null }
     if (parsed && parsed.playlists) playlists = parsed.playlists
     else playlists = []
+    playlistsError = (parsed && parsed.error && playlists.length === 0) ? String(parsed.error) : ""
     busyAction = ""
   }
 
@@ -945,7 +949,8 @@ Panel {
 
           Text {
             visible: root.playlists.length === 0 && root.statusLoaded
-            text: "No playlists found. Configure Spotify API credentials to search."
+            textFormat: Text.PlainText
+            text: root.playlistsError !== "" ? root.playlistsError : "You have no playlists yet."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption

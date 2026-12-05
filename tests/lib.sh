@@ -41,13 +41,14 @@ for a in "\$@"; do
   if [[ "\$a" == "-" ]]; then cfg=\$(cat); printf '%s\n' "\$cfg" >>"$STDIN_LOG"; fi
 done
 case "\$* \$cfg" in
+  *tok-EXPIRED*) echo "curl: (22) The requested URL returned error: 401" >&2; exit 22 ;;
   *accounts.spotify.com*) echo '{"access_token": "tok-from-client-credentials"}' ;;
   *http_code*) printf '204' ;;
   *v1/search*)
     echo '{"tracks": {"items": [{"name": "$SEARCH_RESULT", "artists": [{"name": "A"}], "album": {"name": "B"}, "uri": "spotify:track:s", "id": "s"}]}}'
     ;;
-  *featured-playlists*)
-    echo '{"playlists": {"items": [{"name": "$PRIVATE_PLAYLIST", "owner": {"display_name": "A"}, "uri": "spotify:playlist:p", "id": "p"}]}}'
+  *v1/me/playlists*)
+    echo '{"items": [{"name": "$PRIVATE_PLAYLIST", "owner": {"display_name": "A"}, "uri": "spotify:playlist:p", "id": "p"}]}'
     ;;
   *) echo '{}' ;;
 esac
