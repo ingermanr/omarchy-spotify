@@ -179,10 +179,13 @@ handler, so they make no network requests.
 
 ## Changelog
 
-### Unreleased
+### 1.2.0
 
 - *Log in to Spotify* button: log in once and stay logged in, with the access
   token renewed automatically. Replaces pasting a one-hour access token.
+- Without a Client ID, *Playlists* names the setting to fill in.
+- The README separates what works after install from the optional Spotify
+  setup, and explains how to set options with `omarchy bar set`.
 
 ### 1.1.0
 
