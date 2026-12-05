@@ -114,6 +114,11 @@ Change them with `omarchy bar set io.github.ingermanr.spotify <key> <value>`.
 - API response bodies and search queries stay out of process arguments too.
 - `curl` ignores `~/.curlrc`, only speaks HTTPS, and never forwards the bearer
   token to another origin on redirect.
+- Every Spotify answer is capped at 2 MiB and 10 seconds, so a huge or stalled
+  response cannot exhaust memory or hang the panel.
+- Album art only loads from Spotify's image CDN (`i.scdn.co`), never from a
+  local file or another host the player names, and is dropped if it takes
+  more than 10 seconds.
 - The login is saved in `~/.local/state/omarchy-spotify/login.json`, readable
   only by you (mode 600). It holds a refresh token that keeps you logged in;
   `spotify-plugin logout` deletes it, and you can revoke it at any time from
@@ -133,7 +138,7 @@ self-contained. You can also call it from a shell:
 
 | Command | Description |
 | --- | --- |
-| `status` | JSON with running, playing, title, artist, album and album art URL (https only) |
+| `status` | JSON with running, playing, title, artist, album and album art URL (Spotify CDN only) |
 | `play-pause` · `play` · `pause` · `next` · `previous` | Playback control |
 | `volume <delta>` | Change the volume by `delta` points (-100 to 100), kept within 0–100% |
 | `launch` | Start Spotify if it is not running |
@@ -170,7 +175,8 @@ handler, so they make no network requests.
 | `tests/secrets-not-in-argv.sh` | A credential, API response body or search query reaches a process argument |
 | `tests/credentials-stay-on-origin.sh` | `curl` loads `~/.curlrc`, uses anything but HTTPS, or a redirect sends the token to another origin |
 | `tests/cache-per-account.sh` | Switching or clearing credentials still shows the previous account's top artists or tracks |
-| `tests/status-album-art.sh` | `status` drops the album art URL, or passes one that is not https |
+| `tests/status-album-art.sh` | `status` drops the album art URL, or passes one that is not from Spotify's image CDN |
+| `tests/bounded-responses.sh` | A Spotify answer is read past 2 MiB or 10 seconds, or a `curl` call has no size and time cap |
 | `tests/volume-step.sh` | `volume` leaves 0–100%, or accepts a delta that is not a small integer |
 | `tests/artist-songs.sh` | `top-tracks` calls the endpoint Spotify removed, or shows a namesake's songs |
 | `tests/clear-messages.sh` | A message names environment variables instead of plugin settings, or an API failure shows as a raw HTTP or parse error |
@@ -186,6 +192,8 @@ handler, so they make no network requests.
 - Without a Client ID, *Playlists* names the setting to fill in.
 - The README separates what works after install from the optional Spotify
   setup, and explains how to set options with `omarchy bar set`.
+- Spotify answers are capped at 2 MiB and 10 seconds, and album art only loads
+  from Spotify's image CDN, with a 10-second deadline.
 
 ### 1.1.0
 
