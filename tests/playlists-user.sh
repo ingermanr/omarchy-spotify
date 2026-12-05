@@ -26,9 +26,19 @@ check_in_output "client-credentials error" "Your playlists need a Spotify Access
 [[ "$(requests 'playlists')" == 0 ]] || { echo "FAIL: playlists requested without a user token"; fail=1; }
 
 # No credentials at all: same message, exit 0 so the panel shows it.
-code=0; env PATH="$SCRATCH/bin:$PATH" XDG_RUNTIME_DIR="$SCRATCH/run" "$HELPER" playlists >"$OUT_LOG" 2>&1 || code=$?
+code=0
+env -u SPOTIFY_ACCESS_TOKEN -u SPOTIFY_CLIENT_ID -u SPOTIFY_CLIENT_SECRET \
+  PATH="$SCRATCH/bin:$PATH" XDG_RUNTIME_DIR="$SCRATCH/run" "$HELPER" playlists >"$OUT_LOG" 2>&1 || code=$?
 expect_exit "no credentials" 0 "$code"
 check_in_output "no-credentials error" "Your playlists need a Spotify Access Token"
+
+# A user token saved in the runtime token file is used like the setting.
+: >"$STDIN_LOG"
+printf '{"access_token": "tok-FROM-FILE"}' >"$SCRATCH/run/spotify-plugin-token.json"
+run "$HELPER" playlists
+check_in_output "playlists via token file" "$PRIVATE_PLAYLIST"
+grep -qF "tok-FROM-FILE" "$STDIN_LOG" || { echo "FAIL: token file was not used for /me/playlists"; fail=1; }
+rm -f "$SCRATCH/run/spotify-plugin-token.json"
 
 # Rejected token: say so instead of showing an empty list.
 run SPOTIFY_ACCESS_TOKEN="tok-EXPIRED" "$HELPER" playlists
