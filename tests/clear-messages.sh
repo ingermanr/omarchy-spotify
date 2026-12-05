@@ -9,7 +9,7 @@ NEED_CREDS="set Spotify Client ID and Spotify Client Secret, or Spotify Access T
 # no_creds <args...>: run the helper with no Spotify credentials at all.
 no_creds() {
   env -u SPOTIFY_ACCESS_TOKEN -u SPOTIFY_CLIENT_ID -u SPOTIFY_CLIENT_SECRET -u SPOTIFY_ARTISTS \
-    PATH="$SCRATCH/bin:$PATH" PYTHONPATH="$SCRATCH/py" XDG_RUNTIME_DIR="$SCRATCH/run" \
+    PATH="$SCRATCH/bin:$PATH" PYTHONPATH="$SCRATCH/py" XDG_RUNTIME_DIR="$SCRATCH/run" XDG_STATE_HOME="$SCRATCH/state" \
     https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 \
     "$HELPER" "$@" >"$OUT_LOG" 2>&1 || true
 }
@@ -24,7 +24,7 @@ done
 # Top artists need a user token; client credentials alone get guidance, no request.
 : >"$HTTP_LOG"
 run SPOTIFY_CLIENT_ID="cid" SPOTIFY_CLIENT_SECRET="csecret" SPOTIFY_ARTISTS="" "$HELPER" artists
-check_in_output "top artists guidance" "Set Main artists in the plugin settings, or a Spotify Access Token to load your top artists."
+check_in_output "top artists guidance" "Set Main artists in the plugin settings, or log in to Spotify to load your top artists."
 if grep -q "me/top" "$HTTP_LOG"; then echo "FAIL: /me/top called with client credentials"; fail=1; fi
 
 # Rejected and rate-limited tokens are explained.

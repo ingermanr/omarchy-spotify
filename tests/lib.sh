@@ -11,6 +11,12 @@
 #
 # Environment understood by the fake HTTPS handler:
 #   FAKE_REDIRECT_TO   answer every api.spotify.com request with a 302 to this URL
+#
+# The fake token endpoint (accounts.spotify.com/api/token) answers the login
+# code CODE-OK with tok-NEW/ref-NEW, rejects the refresh token ref-REVOKED with
+# 400 invalid_grant, and refreshes any other one to tok-REFRESHED/ref-ROTATED.
+# Token request bodies are recorded in HTTP_LOG. The xdg-open shim plays the
+# browser: it calls the login's redirect URI back with code CODE-OK.
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HELPER="$HERE/../bin/spotify-plugin"
@@ -24,7 +30,7 @@ PRIVATE_TRACK="TRACK-PRIVATE-Q9"
 PRIVATE_PLAYLIST="PLAYLIST-PRIVATE-Q3"
 SEARCH_RESULT="SEARCH-RESULT-Q1"
 
-mkdir -p "$SCRATCH/bin" "$SCRATCH/run" "$SCRATCH/py"
+mkdir -p "$SCRATCH/bin" "$SCRATCH/run" "$SCRATCH/py" "$SCRATCH/state"
 ARGV_LOG="$SCRATCH/argv.log"
 STDIN_LOG="$SCRATCH/stdin.log"
 HTTP_LOG="$SCRATCH/http.log"
@@ -59,10 +65,25 @@ cat >"$SCRATCH/bin/python3" <<EOF
 printf 'python3 %s\n' "\$*" >>"$ARGV_LOG"
 exec "$REAL_PYTHON" "\$@"
 EOF
-chmod +x "$SCRATCH/bin/curl" "$SCRATCH/bin/python3"
+cat >"$SCRATCH/bin/xdg-open" <<EOF
+#!/usr/bin/env bash
+printf 'xdg-open %s\n' "\$*" >>"$ARGV_LOG"
+"$REAL_PYTHON" -I -c '
+import sys, time, urllib.parse, urllib.request
+q = urllib.parse.parse_qs(urllib.parse.urlsplit(sys.argv[1]).query)
+url = q["redirect_uri"][0] + "?" + urllib.parse.urlencode({"code": "CODE-OK", "state": q["state"][0]})
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+for _ in range(50):
+    try:
+        opener.open(url, timeout=5).read(); break
+    except OSError:
+        time.sleep(0.1)
+' "\$1" >/dev/null 2>&1 &
+EOF
+chmod +x "$SCRATCH/bin/curl" "$SCRATCH/bin/python3" "$SCRATCH/bin/xdg-open"
 
 cat >"$SCRATCH/py/sitecustomize.py" <<EOF
-import email.message, io, os, urllib.error, urllib.parse, urllib.request, urllib.response
+import email.message, io, os, time, urllib.error, urllib.parse, urllib.request, urllib.response
 
 LOG = "$HTTP_LOG"
 ARTIST = "$PRIVATE_ARTIST"
@@ -75,7 +96,7 @@ def _respond(req, code, body, location=None):
     if location:
         headers["Location"] = location
     resp = urllib.response.addinfourl(io.BytesIO(body.encode()), headers, req.full_url, code)
-    resp.msg = {200: "OK", 302: "Found", 401: "Unauthorized", 403: "Forbidden"}.get(code, "Error")
+    resp.msg = {200: "OK", 302: "Found", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden"}.get(code, "Error")
     if code >= 400:
         raise urllib.error.HTTPError(req.full_url, code, resp.msg, headers, resp)
     return resp
@@ -86,6 +107,18 @@ def _fake_https_open(self, req):
     auth = req.get_header("Authorization") or ""
     with open(LOG, "a") as log:
         log.write("%s %s\n" % (url, auth))
+    if url == "https://accounts.spotify.com/api/token":
+        data = (req.data or b"").decode()
+        form = urllib.parse.parse_qs(data)
+        with open(LOG, "a") as log:
+            log.write("token-request %s\n" % data)
+        grant = form.get("grant_type", [""])[0]
+        if grant == "authorization_code" and form.get("code") == ["CODE-OK"] and form.get("code_verifier"):
+            return _respond(req, 200, '{"access_token": "tok-NEW", "refresh_token": "ref-NEW", "expires_in": 3600}')
+        if grant == "refresh_token" and form.get("refresh_token") != ["ref-REVOKED"]:
+            time.sleep(0.5)  # slow enough that concurrent refreshes overlap
+            return _respond(req, 200, '{"access_token": "tok-REFRESHED", "refresh_token": "ref-ROTATED", "expires_in": 3600}')
+        return _respond(req, 400, '{"error": "invalid_grant"}')
     redirect = os.environ.get("FAKE_REDIRECT_TO", "")
     if redirect and url.startswith("https://api.spotify.com/"):
         return _respond(req, 302, "", location=redirect)
@@ -94,7 +127,9 @@ def _fake_https_open(self, req):
         return _respond(req, 401, '{"error": {"status": 401, "message": "The access token expired"}}')
     if account == "tok-LIMITED":
         return _respond(req, 429, '{"error": {"status": 429, "message": "Rate limited"}}')
-    if "me/top/artists" in url:
+    if url == "https://api.spotify.com/v1/me":
+        body = '{"id": "user-of-%s", "display_name": "Spotify User"}' % account
+    elif "me/top/artists" in url:
         body = '{"items": [{"name": "%s for %s", "uri": "spotify:artist:a", "id": "a", "images": [], "genres": []}]}' % (ARTIST, account)
     elif "top-tracks" in url:
         # Closed to development-mode apps since March 2026.
@@ -119,7 +154,7 @@ EOF
 # run <VAR=value...> <command...>: run with the shims, stdout+stderr to OUT_LOG.
 run() {
   env PATH="$SCRATCH/bin:$PATH" PYTHONPATH="$SCRATCH/py" \
-    XDG_RUNTIME_DIR="$SCRATCH/run" \
+    XDG_RUNTIME_DIR="$SCRATCH/run" XDG_STATE_HOME="$SCRATCH/state" \
     https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 \
     "$@" >"$OUT_LOG" 2>&1 || true
 }
