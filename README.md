@@ -31,7 +31,7 @@ and need a one-time [Spotify setup](#set-up-search-artists-and-playlists).
 | | Ready after install | After the Spotify setup |
 | --- | :---: | :---: |
 | Bar icon: dimmed when Spotify is closed, normal when paused, bright while playing | ✓ | ✓ |
-| Left click opens the panel (or launches Spotify); right click plays/pauses; mouse wheel changes the volume | ✓ | ✓ |
+| Left click opens the panel (and starts Spotify in the background if it is not running); right click plays/pauses; mouse wheel changes the volume | ✓ | ✓ |
 | Current track with title, artist, album and album art; previous, play/pause, next | ✓ | ✓ |
 | Progress bar with elapsed and total time | ✓ | ✓ |
 | Track search (Enter searches, Esc clears) | | ✓ |
@@ -151,7 +151,8 @@ self-contained. You can also call it from a shell:
 | `status` | JSON with running, playing, title, artist, album, album art URL (Spotify CDN only), and position and length in milliseconds |
 | `play-pause` · `play` · `pause` · `next` · `previous` | Playback control |
 | `volume <delta>` | Change the volume by `delta` points (-100 to 100), kept within 0–100% |
-| `launch` | Start Spotify if it is not running |
+| `launch` | Start Spotify in the background (a hidden Hyprland workspace) if it is not running |
+| `show` | Bring the Spotify window to the current workspace and focus it, or start Spotify if it is not running |
 | `search <query>` | Search tracks (`search -` reads the query from stdin) |
 | `playlists` | Your own playlists (needs the login or an access token) |
 | `artists` | Main artists (favourites or top artists) |

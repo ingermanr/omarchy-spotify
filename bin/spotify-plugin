@@ -66,6 +66,61 @@ is_running() {
     grep -q "true"
 }
 
+# Started counts a Spotify that is still loading and has no MPRIS name yet,
+# so a second click never starts a second client.
+spotify_started() {
+  is_running || pgrep -x spotify >/dev/null 2>&1
+}
+
+# ---------------------------------------------------------------------------
+# Hyprland window handling
+# ---------------------------------------------------------------------------
+in_hyprland() {
+  [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && command -v hyprctl >/dev/null 2>&1
+}
+
+# hypr_dispatch <lua expression> <classic dispatcher args...>
+# Hyprland 0.57+ reads Lua expressions; older releases only classic dispatchers.
+hypr_dispatch() {
+  local lua="$1"
+  shift
+  [[ "$(hyprctl dispatch "$lua" 2>/dev/null)" == "ok" ]] && return 0
+  [[ "$(hyprctl dispatch "$@" 2>/dev/null)" == "ok" ]]
+}
+
+# Start Spotify on a hidden special workspace; `show` brings it forward.
+# Spotify asks for focus once loaded, and with misc:focus_on_activate Hyprland
+# would reveal the special workspace, so that request is ignored. The rule
+# replaces Omarchy's global suppress_event, hence "maximize" is kept.
+launch_hidden() {
+  spotify_started && return 0
+  if in_hyprland && hypr_dispatch \
+    'hl.dsp.exec_cmd("spotify", { workspace = "special:spotify silent", suppress_event = "activate activatefocus maximize" })' \
+    exec "[workspace special:spotify silent; suppressevent activate activatefocus maximize] spotify"; then
+    return 0
+  fi
+  nohup spotify >/dev/null 2>&1 &
+}
+
+# Bring the Spotify window to the active workspace and focus it, or start
+# Spotify visibly when it is not started.
+show_spotify() {
+  if ! spotify_started; then
+    nohup spotify >/dev/null 2>&1 &
+    return 0
+  fi
+  in_hyprland || return 0
+  local addr ws
+  addr=$(hyprctl clients -j 2>/dev/null |
+    jq -r 'first(.[] | select((.class // "" | ascii_downcase) == "spotify") | .address) // empty' 2>/dev/null) || addr=""
+  ws=$(hyprctl activeworkspace -j 2>/dev/null | jq -r '.id // empty' 2>/dev/null) || ws=""
+  [[ "$addr" =~ ^0x[0-9a-fA-F]+$ && "$ws" =~ ^-?[0-9]+$ ]] || return 0
+  hypr_dispatch "hl.dsp.window.move({ workspace = \"$ws\", follow = true, window = \"address:$addr\" })" \
+    movetoworkspace "$ws,address:$addr" || true
+  hypr_dispatch "hl.dsp.focus({ window = \"address:$addr\" })" \
+    focuswindow "address:$addr" || true
+}
+
 dbus_call_action() {
   local action="$1"
   gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
@@ -946,9 +1001,10 @@ case "$cmd" in
     dbus_nudge_volume "${1:-}"
     ;;
   launch)
-    if ! is_running; then
-      nohup spotify >/dev/null 2>&1 &
-    fi
+    launch_hidden
+    ;;
+  show)
+    show_spotify
     ;;
   search)
     # `search -` reads the query from stdin so it stays out of the process argv.

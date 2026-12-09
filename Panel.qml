@@ -120,7 +120,7 @@ Panel {
 
   readonly property string tooltip: {
     if (!statusLoaded) return "Spotify"
-    if (!running) return "Spotify not running · Click to launch"
+    if (!running) return "Spotify not running · Click to start it in the background"
     var t = "Spotify · " + stateLabel
     if (title) t += " · " + title
     if (artist) t += " · " + artist
@@ -188,9 +188,15 @@ Panel {
     volumeProc.running = true
   }
 
+  // Start Spotify on a hidden workspace; showSpotify brings its window forward.
   function launchSpotify() {
     if (busy) return
     run("launch", ["launch"])
+  }
+
+  function showSpotify() {
+    if (busy) return
+    run("show", ["show"])
   }
 
   // The query goes to the helper on stdin (`search -`), never in its argv.
@@ -519,8 +525,10 @@ Panel {
     tooltipText: root.tooltip
     onPressed: function(b) {
       if (b === Qt.RightButton) root.togglePlayback()
-      else if (root.statusLoaded && !root.running) root.launchSpotify()
-      else root.toggle()
+      else {
+        if (root.statusLoaded && !root.running) root.launchSpotify()
+        root.toggle()
+      }
     }
     onWheelMoved: function(delta) {
       var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
@@ -693,7 +701,7 @@ Panel {
             text: "Launch Spotify"
             iconText: String.fromCodePoint(0xF02CB)  // nf-md-headphones
             enabled: !root.busy
-            onClicked: root.launchSpotify()
+            onClicked: root.showSpotify()
           }
 
           PanelSeparator { foreground: root.foreground }
@@ -759,7 +767,7 @@ Panel {
             text: "Open Spotify"
             iconText: String.fromCodePoint(0xF02CB)  // nf-md-headphones
             enabled: !root.busy
-            onClicked: root.launchSpotify()
+            onClicked: root.showSpotify()
           }
 
           PanelSeparator { foreground: root.foreground }
