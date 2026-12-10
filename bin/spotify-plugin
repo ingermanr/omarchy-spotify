@@ -29,6 +29,7 @@
 #   login           Log in to Spotify in the browser (PKCE) and keep the login,
 #                   refreshing its token when needed (needs SPOTIFY_CLIENT_ID)
 #   logout          Forget the saved login
+#   login-status    Whether a login is saved (never shows a token)
 #   doctor          Explain what works and what is missing, with the fix for
 #                   each problem; exit 1 when something is broken
 #
@@ -730,6 +731,15 @@ sp_logout() {
   echo '{"ok": true}'
 }
 
+# Whether a login is saved: a readable login file with a refresh token.
+sp_login_status() {
+  if [[ -f "$LOGIN_FILE" ]] && jq -e '(.refresh_token // "") != ""' "$LOGIN_FILE" >/dev/null 2>&1; then
+    echo '{"logged_in": true}'
+  else
+    echo '{"logged_in": false}'
+  fi
+}
+
 sp_api_playlists() {
   local token payload rc=0
   token=$(user_access_token) || rc=$?
@@ -1201,6 +1211,9 @@ case "$cmd" in
     ;;
   logout)
     sp_logout
+    ;;
+  login-status)
+    sp_login_status
     ;;
   doctor)
     sp_doctor

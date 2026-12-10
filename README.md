@@ -37,6 +37,7 @@ and need a one-time [Spotify setup](#set-up-search-artists-and-playlists).
 | Progress bar with elapsed and total time | ✓ | ✓ |
 | Optional notification when the song changes (off by default) | ✓ | ✓ |
 | Optional "Artist – Title" beside the bar icon (off by default) | ✓ | ✓ |
+| Settings inside the panel: optional features, main artists, login, keyboard shortcuts and a hotkey line to copy | ✓ | ✓ |
 | Search for songs, artists and playlists, shown in groups (Enter searches; Esc, ✕ or an empty query clears) | | ✓ |
 | *Main artists*, each with its best-known songs | | ✓ |
 | Your own playlists, played with one click | | ✓ |
@@ -109,7 +110,14 @@ You do not need these if you logged in.
 
 ## Settings
 
-Change them with `omarchy bar set io.github.ingermanr.spotify <key> <value>`.
+Open the panel and press the cog to change the optional features, the
+refresh interval and your main artists, log in or out, and see the keyboard
+shortcuts. The panel also shows a line to add to `~/.config/hypr/bindings.lua`
+for a hotkey that opens it (`SUPER + ALT + M` by default, change it if you
+like). The Spotify credentials are not shown there: set them in Omarchy's
+plugin settings, or from a terminal.
+
+From a terminal: `omarchy bar set io.github.ingermanr.spotify <key> <value>`.
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -172,6 +180,7 @@ self-contained. You can also call it from a shell:
 | `play-artist-top <id>` | Play an artist's best-known songs |
 | `open-uri <uri>` | Open a URI in the client |
 | `login` | Log in to Spotify in the browser and keep the login (needs `SPOTIFY_CLIENT_ID`) |
+| `login-status` | Whether a login is saved, as `{"logged_in": true}` (never shows a token) |
 | `logout` | Forget the saved login |
 | `doctor` | Check playback and the Spotify setup and explain how to fix what is missing; exits 1 when something is broken |
 
@@ -210,9 +219,10 @@ installed.
 | `tests/persistent-login.sh` | The login is not saved privately, a token leaks to argv or output, an expiring token is not refreshed (or is refreshed twice at once), or `logout` keeps the login |
 | `tests/playlists-user.sh` | `playlists` calls the closed featured endpoint, or shows an empty list instead of explaining a missing or rejected token |
 | `tests/playlist-songs.sh` | `playlist-tracks` calls the removed `/tracks` endpoint, lists a removed song, local file or episode, or gives no reason when Spotify refuses a playlist; or `play-uri` does not start the playlist at the chosen song |
+| `tests/login-status.sh` | `login-status` reads a missing or broken login as saved, or shows a token |
 | `tests/launch-hidden.sh` | `launch` shows Spotify instead of starting it on a hidden workspace, starts it twice, or `show` does not bring its window forward |
 | `tests/open-uri.sh` | `open-uri` fails with a shell error, or does not open the URI in the client or start Spotify with it |
-| `tests/qml-logic.sh` | The bar tooltip drops the title, artist or album, lets a long or multi-line field stretch it, or cuts an emoji in half; the bar label is not "Artist – Title" on one line; a track change notifies while the setting is off, on the first status, or for the same track; or a shuffle or repeat click does not show the next mode at once |
+| `tests/qml-logic.sh` | The bar tooltip drops the title, artist or album, lets a long or multi-line field stretch it, or cuts an emoji in half; the bar label is not "Artist – Title" on one line; a track change notifies while the setting is off, on the first status, or for the same track; a shuffle or repeat click does not show the next mode at once; or a settings change drops another setting, lets the refresh interval leave 2–300 s, or leaves blanks in the main artists |
 | `tests/search-groups.sh` | `search` makes more than one call, returns more than 5 per group, or passes a null entry or a URI that is not a plain Spotify ID of its type |
 | `tests/notify-track.sh` | `notify-track` leaves the body's markup unescaped, lets a title act as a `notify-send` option, or notifies with no track |
 

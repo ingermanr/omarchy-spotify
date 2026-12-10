@@ -8,6 +8,7 @@ import qs.Ui
 import "Tooltip.js" as Tooltip
 import "TrackChange.js" as TrackChange
 import "PlaybackModes.js" as PlaybackModes
+import "Settings.js" as Settings
 
 // Spotify bar widget + popup panel. Playback control goes through the official
 // Spotify client via Mpris/D-Bus (no account needed). Track search and
@@ -65,11 +66,7 @@ Panel {
   }
 
   // ---------- Settings ----------
-  readonly property int refreshIntervalSec: {
-    var n = parseInt(String(setting("refreshIntervalSec", 5)), 10)
-    if (!isFinite(n)) n = 5
-    return Math.max(2, Math.min(300, n))
-  }
+  readonly property int refreshIntervalSec: Settings.clampRefresh(setting("refreshIntervalSec", 5), 5)
 
   readonly property string clientId: setting("spotifyClientId", "")
   readonly property string clientSecret: setting("spotifyClientSecret", "")
@@ -126,6 +123,13 @@ Panel {
   property string playlistTracksLoading: ""
   property string queuedPlaylistId: ""
   property string searchQuery: ""
+
+  // Settings view: replaces the panel's content until Back or Esc.
+  property bool settingsOpen: false
+  property bool loggedIn: false
+  property bool hotkeyCopied: false
+  readonly property string hotkeyKeys: "SUPER + ALT + M"
+  readonly property string hotkeyLine: Settings.hotkeyLine(hotkeyKeys, ipcTarget)
 
   // ---------- Colours / fonts ----------
   readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
@@ -451,7 +455,10 @@ Panel {
     onTriggered: root.refresh()
   }
 
-  onOpenedChanged: if (opened) { refresh(); refreshPlaylists(); refreshArtists() }
+  onOpenedChanged: {
+    if (opened) { refresh(); refreshPlaylists(); refreshArtists() }
+    else settingsOpen = false
+  }
   Component.onCompleted: refresh()
 
   // ---------- Processes ----------
@@ -546,11 +553,95 @@ Panel {
         try { parsed = JSON.parse(String(loginOut.text).trim()) } catch (e) { parsed = null }
         if (parsed && parsed.ok) {
           root.resetApiState()
+          root.refreshLoginStatus()
         } else {
           root.playlistsError = (parsed && parsed.error) ? String(parsed.error) : "Spotify login failed."
         }
       })
     }
+  }
+
+  function openSettings() {
+    artistsField.text = root.favoriteArtists
+    settingsOpen = true
+    panelFlick.contentY = 0
+    refreshLoginStatus()
+  }
+
+  function closeSettings() {
+    settingsOpen = false
+    panelFlick.contentY = 0
+  }
+
+  // Write the given values into this widget's shell.json entry. Applied
+  // locally first so the panel follows the click at once; the shell.json write
+  // comes back through the bar as the same value (as the built-in clock does).
+  function saveSettings(values) {
+    var entry = Settings.withValues(root.moduleName, root.settings, values)
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+  }
+
+  function saveArtists(text) {
+    var artists = Settings.normalizeArtists(text)
+    artistsField.text = artists
+    if (artists !== root.favoriteArtists) saveSettings({ favoriteArtists: artists })
+  }
+
+  function refreshLoginStatus() {
+    if (loginStatusProc.running) return
+    loginStatusProc.command = [root.cli, "login-status"]
+    loginStatusProc.running = true
+  }
+
+  function logOut() {
+    if (logoutProc.running) return
+    logoutProc.command = [root.cli, "logout"]
+    logoutProc.running = true
+  }
+
+  function copyHotkey() {
+    if (copyProc.running) return
+    copyProc.command = ["wl-copy", "--", root.hotkeyLine]
+    copyProc.running = true
+  }
+
+  Process {
+    id: loginStatusProc
+    stdout: StdioCollector { id: loginStatusOut; waitForEnd: true }
+    onExited: function(exitCode, exitStatus) {
+      Qt.callLater(function() {
+        var parsed = null
+        try { parsed = JSON.parse(String(loginStatusOut.text).trim()) } catch (e) { parsed = null }
+        root.loggedIn = !!(parsed && parsed.logged_in === true)
+      })
+    }
+  }
+
+  Process {
+    id: logoutProc
+    onExited: function(exitCode, exitStatus) {
+      Qt.callLater(function() {
+        root.loggedIn = false
+        root.resetApiState()
+        root.refreshLoginStatus()
+      })
+    }
+  }
+
+  Process {
+    id: copyProc
+    onExited: function(exitCode, exitStatus) {
+      if (exitCode === 0) { root.hotkeyCopied = true; hotkeyCopiedTimer.restart() }
+      else root.errorText = "Could not copy the line: wl-copy failed."
+    }
+  }
+
+  Timer {
+    id: hotkeyCopiedTimer
+    interval: 2000
+    onTriggered: root.hotkeyCopied = false
   }
 
   function logIn() {
@@ -730,7 +821,8 @@ Panel {
     PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
-      onCloseRequested: root.close()
+      // Esc leaves the settings first, then closes the panel.
+      onCloseRequested: root.settingsOpen ? root.closeSettings() : root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
 
       // Fixed height; the content scrolls when it is taller than the panel.
@@ -740,7 +832,7 @@ Panel {
         anchors.fill: parent
         anchors.rightMargin: -reach
         contentWidth: width
-        contentHeight: column.implicitHeight
+        contentHeight: root.settingsOpen ? settingsColumn.implicitHeight : column.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
@@ -752,6 +844,7 @@ Panel {
           // The scroll bar sits in the padding, so the content keeps its width.
           width: panelFlick.width - panelFlick.reach
           spacing: Style.space(14)
+          visible: !root.settingsOpen
 
           // ---------- Hero ----------
           Item {
@@ -795,11 +888,22 @@ Panel {
               }
             }
 
+            ActionButton {
+              id: settingsButton
+              anchors.right: parent.right
+              anchors.top: parent.top
+              text: String.fromCodePoint(0xF0493)   // md-cog
+              fontSize: Style.font.bodySmall
+              padding: Style.space(2)
+              onClicked: root.openSettings()
+            }
+
             Column {
               id: heroLabels
               anchors.left: heroArt.right
               anchors.leftMargin: Style.space(14)
-              anchors.right: parent.right
+              anchors.right: settingsButton.left
+              anchors.rightMargin: Style.space(6)
               anchors.verticalCenter: parent.verticalCenter
               spacing: Style.space(2)
 
@@ -1480,6 +1584,264 @@ Panel {
               text: "Log in to Spotify"
               fontSize: Style.font.caption
               onClicked: root.logIn()
+            }
+          }
+        }
+
+        // ---------- Settings ----------
+        Column {
+          id: settingsColumn
+          width: column.width
+          spacing: Style.space(14)
+          visible: root.settingsOpen
+
+          Row {
+            spacing: Style.space(8)
+
+            ActionButton {
+              text: "‹ Back"
+              fontSize: Style.font.caption
+              padding: Style.space(2)
+              onClicked: root.closeSettings()
+            }
+
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: "Settings"
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.title
+              font.bold: true
+            }
+          }
+
+          // Optional features
+          Column {
+            width: parent.width
+            spacing: Style.space(8)
+
+            PanelSectionHeader {
+              text: "FEATURES"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Toggle {
+              width: parent.width
+              label: "Notify when the song changes"
+              description: "A desktop notification with the new song."
+              checked: root.notifyOnTrackChange
+              foreground: root.foreground
+              accent: Commons.Color.accent
+              fontFamily: root.fontFamily
+              titleSize: Style.font.bodySmall
+              onClicked: root.saveSettings({ notifyOnTrackChange: !root.notifyOnTrackChange })
+            }
+
+            Toggle {
+              width: parent.width
+              label: "Show the song on the bar"
+              description: "\"Artist – Title\" beside the Spotify icon."
+              checked: root.showTrackOnBar
+              foreground: root.foreground
+              accent: Commons.Color.accent
+              fontFamily: root.fontFamily
+              titleSize: Style.font.bodySmall
+              onClicked: root.saveSettings({ showTrackOnBar: !root.showTrackOnBar })
+            }
+
+            NumberField {
+              label: "Status refresh (seconds)"
+              from: Settings.REFRESH_MIN
+              to: Settings.REFRESH_MAX
+              value: root.refreshIntervalSec
+              foreground: root.foreground
+              accent: Commons.Color.accent
+              fontFamily: root.fontFamily
+              fontSize: Style.font.bodySmall
+              onModified: function(v) {
+                var n = Settings.clampRefresh(v, root.refreshIntervalSec)
+                if (n !== root.refreshIntervalSec) root.saveSettings({ refreshIntervalSec: n })
+              }
+            }
+          }
+
+          // Main artists
+          Column {
+            width: parent.width
+            spacing: Style.space(6)
+
+            PanelSectionHeader {
+              text: "MAIN ARTISTS"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: "Separate them with commas. Leave it empty to see your top artists (needs the login)."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+              width: parent.width
+            }
+
+            Row {
+              width: parent.width
+              spacing: Style.space(6)
+
+              TextField {
+                id: artistsField
+                width: parent.width - artistsSave.implicitWidth - parent.spacing
+                placeholderText: "Radiohead, Portishead"
+                foreground: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                onAccepted: root.saveArtists(text)
+              }
+
+              ActionButton {
+                id: artistsSave
+                text: "Save"
+                fontSize: Style.font.caption
+                enabled: Settings.normalizeArtists(artistsField.text) !== root.favoriteArtists
+                onClicked: root.saveArtists(artistsField.text)
+              }
+            }
+          }
+
+          // Spotify account
+          Column {
+            width: parent.width
+            spacing: Style.space(6)
+
+            PanelSectionHeader {
+              text: "SPOTIFY ACCOUNT"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: root.clientId === "" ? "Set Spotify Client ID in Omarchy's plugin settings to log in."
+                : root.loggingIn ? "Finish logging in to Spotify in your browser…"
+                : root.loggedIn ? "Logged in. Your playlists and top artists come from your account."
+                : "Not logged in."
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
+              width: parent.width
+            }
+
+            Text {
+              visible: root.accessToken !== ""
+              textFormat: Text.PlainText
+              text: "An access token is set in the plugin settings; it is used instead of the login."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+              width: parent.width
+            }
+
+            ActionButton {
+              visible: root.clientId !== "" && !root.loggedIn && !root.loggingIn
+              text: "Log in to Spotify"
+              fontSize: Style.font.caption
+              onClicked: root.logIn()
+            }
+
+            ActionButton {
+              visible: root.loggedIn
+              text: "Log out"
+              fontSize: Style.font.caption
+              onClicked: root.logOut()
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: "Client ID, Client Secret and Access Token stay in Omarchy's plugin settings, so they are never shown here."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+              width: parent.width
+            }
+          }
+
+          // Keyboard shortcuts
+          Column {
+            width: parent.width
+            spacing: Style.space(6)
+
+            PanelSectionHeader {
+              text: "KEYBOARD SHORTCUTS"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Repeater {
+              model: Settings.shortcuts
+              delegate: Row {
+                required property var modelData
+                width: parent.width
+                spacing: Style.space(8)
+
+                Text {
+                  id: shortcutKeys
+                  textFormat: Text.PlainText
+                  text: modelData.keys
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                  width: parent.width * 0.3
+                  wrapMode: Text.WordWrap
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  text: modelData.action
+                  color: root.dim
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  width: parent.width - shortcutKeys.width - parent.spacing
+                  wrapMode: Text.WordWrap
+                }
+              }
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: "To open the panel with a hotkey, add this line to ~/.config/hypr/bindings.lua (change the keys if you like):"
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+              width: parent.width
+              topPadding: Style.space(4)
+            }
+
+            TextEdit {
+              textFormat: TextEdit.PlainText
+              text: root.hotkeyLine
+              readOnly: true
+              selectByMouse: true
+              color: root.foreground
+              selectionColor: Commons.Color.accent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: TextEdit.WrapAnywhere
+              width: parent.width
+            }
+
+            ActionButton {
+              text: root.hotkeyCopied ? "Copied" : "Copy line"
+              fontSize: Style.font.caption
+              onClicked: root.copyHotkey()
             }
           }
         }
