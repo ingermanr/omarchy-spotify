@@ -98,6 +98,10 @@ Panel {
   property bool playlistsCanLogin: false
   property bool loggingIn: false
   property var artists: []
+  // The panel keeps a fixed height and lists only the leading entries.
+  readonly property int maxArtists: 10
+  readonly property int maxPlaylists: 5
+  readonly property real panelHeight: Style.space(600)
   property var topTracks: ({})
   property string expandedArtist: ""
   property string topTracksLoading: ""
@@ -546,7 +550,7 @@ Panel {
     open: root.opened
     focusTarget: keyCatcher
     contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+    contentHeight: panel.fittedContentHeight(root.panelHeight)
 
     PanelKeyCatcher {
       id: keyCatcher
@@ -554,351 +558,297 @@ Panel {
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
 
-      Column {
-        id: column
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        spacing: Style.space(14)
+      // Fixed height; the content scrolls when it is taller than the panel.
+      Flickable {
+        id: panelFlick
+        readonly property real reach: panel.padding - Style.space(4)
+        anchors.fill: parent
+        anchors.rightMargin: -reach
+        contentWidth: width
+        contentHeight: column.implicitHeight
         clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+        interactive: contentHeight > height
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-        // ---------- Hero ----------
-        Item {
-          width: parent.width
-          implicitHeight: Math.max(heroArt.height, heroLabels.implicitHeight)
-
-          // Album art when available; the Spotify glyph otherwise or while loading.
-          Item {
-            id: heroArt
-            width: heroIcon.implicitHeight
-            height: heroIcon.implicitHeight
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-
-            Text {
-              id: heroIcon
-              anchors.centerIn: parent
-              visible: heroCover.status !== Image.Ready
-              text: String.fromCodePoint(0xF04C7)   // md-spotify
-              color: root.playing ? root.foreground : root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.display
-            }
-
-            Image {
-              id: heroCover
-              anchors.fill: parent
-              source: root.art
-              visible: status === Image.Ready
-              asynchronous: true
-              fillMode: Image.PreserveAspectCrop
-              sourceSize.width: width * 2
-              sourceSize.height: height * 2
-              opacity: root.playing ? 1 : 0.6
-            }
-
-            Timer {
-              interval: 10000
-              running: heroCover.status === Image.Loading
-              onTriggered: root.stalledArt = root.art
-            }
-          }
-
-          Column {
-            id: heroLabels
-            anchors.left: heroArt.right
-            anchors.leftMargin: Style.space(14)
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.space(2)
-
-            Text {
-              textFormat: Text.PlainText
-              text: root.title !== "" ? root.title : "Spotify"
-              color: root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.title
-              font.bold: true
-              elide: Text.ElideRight
-              width: parent.width
-            }
-
-            Text {
-              textFormat: Text.PlainText
-              text: root.artist !== "" ? root.artist
-                : (root.album !== "" ? root.album : root.stateLabel.toUpperCase())
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              elide: Text.ElideRight
-              width: parent.width
-            }
-          }
-        }
-
-        // ---------- Progress ----------
         Column {
-          visible: root.lengthMs > 0
-          width: parent.width
-          spacing: Style.space(4)
-
-          Rectangle {
-            width: parent.width
-            height: Style.space(3)
-            radius: height / 2
-            color: Qt.alpha(root.foreground, 0.2)
-
-            Rectangle {
-              width: parent.width * Math.min(1, root.elapsedMs / root.lengthMs)
-              height: parent.height
-              radius: parent.radius
-              color: root.foreground
-            }
-          }
-
-          Item {
-            width: parent.width
-            implicitHeight: progressElapsed.implicitHeight
-
-            Text {
-              id: progressElapsed
-              anchors.left: parent.left
-              textFormat: Text.PlainText
-              text: root.formatTime(root.elapsedMs)
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-            }
-
-            Text {
-              anchors.right: parent.right
-              textFormat: Text.PlainText
-              text: root.formatTime(root.lengthMs)
-              color: root.dim
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.caption
-            }
-          }
-        }
-
-        // ---------- Not running ----------
-        Column {
-          visible: root.statusLoaded && !root.running
-          width: parent.width
-          spacing: Style.space(10)
-
-          Text {
-            width: parent.width
-            text: "Spotify is not running."
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            wrapMode: Text.WordWrap
-          }
-
-          ActionButton {
-            width: parent.width
-            text: "Launch Spotify"
-            iconText: String.fromCodePoint(0xF02CB)  // nf-md-headphones
-            enabled: !root.busy
-            onClicked: root.showSpotify()
-          }
-
-          PanelSeparator { foreground: root.foreground }
-        }
-
-        // ---------- Busy / error line ----------
-        Text {
-          visible: root.busy || root.errorText !== ""
-          width: parent.width
-          textFormat: Text.PlainText
-          wrapMode: Text.WordWrap
-          maximumLineCount: 3
-          elide: Text.ElideRight
-          text: root.busy ? "Working…" : root.errorText
-          color: root.busy ? root.dim : root.urgent
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.bodySmall
-        }
-
-        // ---------- Controls (running only) ----------
-        Column {
-          visible: root.running
-          width: parent.width
+          id: column
+          // The scroll bar sits in the padding, so the content keeps its width.
+          width: panelFlick.width - panelFlick.reach
           spacing: Style.space(14)
 
-          PanelSeparator { foreground: root.foreground }
+          // ---------- Hero ----------
+          Item {
+            width: parent.width
+            implicitHeight: Math.max(heroArt.height, heroLabels.implicitHeight)
 
-          Row {
-            id: controlsRow
+            // Album art when available; the Spotify glyph otherwise or while loading.
+            Item {
+              id: heroArt
+              width: heroIcon.implicitHeight
+              height: heroIcon.implicitHeight
+              anchors.left: parent.left
+              anchors.verticalCenter: parent.verticalCenter
+
+              Text {
+                id: heroIcon
+                anchors.centerIn: parent
+                visible: heroCover.status !== Image.Ready
+                text: String.fromCodePoint(0xF04C7)   // md-spotify
+                color: root.playing ? root.foreground : root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.display
+              }
+
+              Image {
+                id: heroCover
+                anchors.fill: parent
+                source: root.art
+                visible: status === Image.Ready
+                asynchronous: true
+                fillMode: Image.PreserveAspectCrop
+                sourceSize.width: width * 2
+                sourceSize.height: height * 2
+                opacity: root.playing ? 1 : 0.6
+              }
+
+              Timer {
+                interval: 10000
+                running: heroCover.status === Image.Loading
+                onTriggered: root.stalledArt = root.art
+              }
+            }
+
+            Column {
+              id: heroLabels
+              anchors.left: heroArt.right
+              anchors.leftMargin: Style.space(14)
+              anchors.right: parent.right
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.space(2)
+
+              Text {
+                textFormat: Text.PlainText
+                text: root.title !== "" ? root.title : "Spotify"
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.title
+                font.bold: true
+                elide: Text.ElideRight
+                width: parent.width
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: root.artist !== "" ? root.artist
+                  : (root.album !== "" ? root.album : root.stateLabel.toUpperCase())
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                elide: Text.ElideRight
+                width: parent.width
+              }
+            }
+          }
+
+          // ---------- Progress ----------
+          Column {
+            visible: root.lengthMs > 0
+            width: parent.width
+            spacing: Style.space(4)
+
+            Rectangle {
+              width: parent.width
+              height: Style.space(3)
+              radius: height / 2
+              color: Qt.alpha(root.foreground, 0.2)
+
+              Rectangle {
+                width: parent.width * Math.min(1, root.elapsedMs / root.lengthMs)
+                height: parent.height
+                radius: parent.radius
+                color: root.foreground
+              }
+            }
+
+            Item {
+              width: parent.width
+              implicitHeight: progressElapsed.implicitHeight
+
+              Text {
+                id: progressElapsed
+                anchors.left: parent.left
+                textFormat: Text.PlainText
+                text: root.formatTime(root.elapsedMs)
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+              }
+
+              Text {
+                anchors.right: parent.right
+                textFormat: Text.PlainText
+                text: root.formatTime(root.lengthMs)
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+              }
+            }
+          }
+
+          // ---------- Not running ----------
+          Column {
+            visible: root.statusLoaded && !root.running
             width: parent.width
             spacing: Style.space(10)
 
-            readonly property real cellWidth: (width - spacing * 2) / 3
-
-            ActionButton {
-              width: controlsRow.cellWidth
-              iconText: String.fromCodePoint(0xF04AE)  // nf-md-skip-previous
-              text: "Previous"
-              enabled: !root.busy
-              onClicked: root.prevTrack()
-            }
-
-            ActionButton {
-              width: controlsRow.cellWidth
-              iconText: root.playing ? String.fromCodePoint(0xF03E4) : String.fromCodePoint(0xF040A)
-              text: root.playing ? "Pause" : "Play"
-              active: root.playing
-              enabled: !root.busy
-              onClicked: root.togglePlayback()
-            }
-
-            ActionButton {
-              width: controlsRow.cellWidth
-              iconText: String.fromCodePoint(0xF04AD)  // nf-md-skip-next
-              text: "Next"
-              enabled: !root.busy
-              onClicked: root.nextTrack()
-            }
-          }
-
-          ActionButton {
-            width: parent.width
-            text: "Open Spotify"
-            iconText: String.fromCodePoint(0xF02CB)  // nf-md-headphones
-            enabled: !root.busy
-            onClicked: root.showSpotify()
-          }
-
-          PanelSeparator { foreground: root.foreground }
-        }
-
-        // ---------- Search ----------
-        Column {
-          width: parent.width
-          spacing: Style.space(10)
-
-          PanelSectionHeader {
-            text: "SEARCH TRACKS"
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-          }
-
-          Row {
-            id: searchRow
-            width: parent.width
-            spacing: Style.space(6)
-
-            TextField {
-              id: searchField
-              width: parent.width - searchButton.implicitWidth - Style.space(6)
-              placeholderText: "Search tracks…"
-              foreground: root.foreground
+            Text {
+              width: parent.width
+              text: "Spotify is not running."
+              color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.bodySmall
-              onAccepted: root.doSearch()
-              onTextChanged: root.searchQuery = text
-              // First Escape clears the query and results; once empty, it
-              // falls through to the panel and closes it as usual.
-              Keys.onEscapePressed: function(event) {
-                if (text === "" && root.searchResults.length === 0) {
-                  event.accepted = false
-                  return
-                }
-                clear()
-                root.searchResults = []
-                event.accepted = true
+              wrapMode: Text.WordWrap
+            }
+
+            ActionButton {
+              width: parent.width
+              text: "Launch Spotify"
+              iconText: String.fromCodePoint(0xF02CB)  // nf-md-headphones
+              enabled: !root.busy
+              onClicked: root.showSpotify()
+            }
+
+            PanelSeparator { foreground: root.foreground }
+          }
+
+          // ---------- Busy / error line ----------
+          Text {
+            visible: root.busy || root.errorText !== ""
+            width: parent.width
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+            text: root.busy ? "Working…" : root.errorText
+            color: root.busy ? root.dim : root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+          }
+
+          // ---------- Controls (running only) ----------
+          Column {
+            visible: root.running
+            width: parent.width
+            spacing: Style.space(14)
+
+            PanelSeparator { foreground: root.foreground }
+
+            Row {
+              id: controlsRow
+              width: parent.width
+              spacing: Style.space(10)
+
+              readonly property real cellWidth: (width - spacing * 2) / 3
+
+              ActionButton {
+                width: controlsRow.cellWidth
+                iconText: String.fromCodePoint(0xF04AE)  // nf-md-skip-previous
+                text: "Previous"
+                enabled: !root.busy
+                onClicked: root.prevTrack()
+              }
+
+              ActionButton {
+                width: controlsRow.cellWidth
+                iconText: root.playing ? String.fromCodePoint(0xF03E4) : String.fromCodePoint(0xF040A)
+                text: root.playing ? "Pause" : "Play"
+                active: root.playing
+                enabled: !root.busy
+                onClicked: root.togglePlayback()
+              }
+
+              ActionButton {
+                width: controlsRow.cellWidth
+                iconText: String.fromCodePoint(0xF04AD)  // nf-md-skip-next
+                text: "Next"
+                enabled: !root.busy
+                onClicked: root.nextTrack()
               }
             }
 
-            Button {
-              id: searchButton
-              text: "Search"
-              enabled: !root.busy && searchField.text.trim() !== ""
-              fontSize: Style.font.bodySmall
-              fontFamily: root.fontFamily
+            ActionButton {
+              width: parent.width
+              text: "Open Spotify"
+              iconText: String.fromCodePoint(0xF02CB)  // nf-md-headphones
+              enabled: !root.busy
+              onClicked: root.showSpotify()
+            }
+
+            PanelSeparator { foreground: root.foreground }
+          }
+
+          // ---------- Search ----------
+          Column {
+            width: parent.width
+            spacing: Style.space(10)
+
+            PanelSectionHeader {
+              text: "SEARCH TRACKS"
               foreground: root.foreground
-              bordered: true
-              onClicked: root.doSearch()
+              fontFamily: root.fontFamily
             }
-          }
 
-          Column {
-            id: searchResultsCol
-            width: parent.width
-            spacing: Style.space(4)
-            visible: root.searchResults.length > 0
+            Row {
+              id: searchRow
+              width: parent.width
+              spacing: Style.space(6)
 
-            Repeater {
-              model: root.searchResults
-              delegate: Row {
-                required property var modelData
-                width: parent.width
-                spacing: Style.space(6)
-
-                Text {
-                  textFormat: Text.PlainText
-                  text: modelData.name
-                  color: root.foreground
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.bodySmall
-                  elide: Text.ElideRight
-                  width: parent.width - srArtist.width - srPlay.implicitWidth - parent.spacing * 2
-                }
-
-                Text {
-                  id: srArtist
-                  textFormat: Text.PlainText
-                  text: modelData.artist
-                  color: root.dim
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.caption
-                  elide: Text.ElideRight
-                  width: parent.width * 0.28
-                }
-
-                ActionButton {
-                  id: srPlay
-                  text: "Play"
-                  fontSize: Style.font.caption
-                  padding: Style.space(2)
-                  onClicked: root.playUri(modelData.uri)
+              TextField {
+                id: searchField
+                width: parent.width - searchButton.implicitWidth - Style.space(6)
+                placeholderText: "Search tracks…"
+                foreground: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+                onAccepted: root.doSearch()
+                onTextChanged: root.searchQuery = text
+                // First Escape clears the query and results; once empty, it
+                // falls through to the panel and closes it as usual.
+                Keys.onEscapePressed: function(event) {
+                  if (text === "" && root.searchResults.length === 0) {
+                    event.accepted = false
+                    return
+                  }
+                  clear()
+                  root.searchResults = []
+                  event.accepted = true
                 }
               }
+
+              Button {
+                id: searchButton
+                text: "Search"
+                enabled: !root.busy && searchField.text.trim() !== ""
+                fontSize: Style.font.bodySmall
+                fontFamily: root.fontFamily
+                foreground: root.foreground
+                bordered: true
+                onClicked: root.doSearch()
+              }
             }
-          }
-        }
 
-        // ---------- Main artists ----------
-        Column {
-          width: parent.width
-          spacing: Style.space(10)
+            Column {
+              id: searchResultsCol
+              width: parent.width
+              spacing: Style.space(4)
+              visible: root.searchResults.length > 0
 
-          PanelSectionHeader {
-            text: "MAIN ARTISTS"
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-          }
-
-          Column {
-            id: artistsCol
-            width: parent.width
-            spacing: Style.space(4)
-            visible: root.artists.length > 0
-
-            Repeater {
-              model: root.artists
-              delegate: Column {
-                id: artistDelegate
-                required property var modelData
-                readonly property string artistId: modelData.id
-                readonly property var expandedTracks: root.topTracks[artistDelegate.artistId] || []
-                readonly property bool expanded: root.expandedArtist === artistDelegate.artistId
-
-                width: parent.width
-                spacing: Style.space(4)
-
-                Row {
+              Repeater {
+                model: root.searchResults
+                delegate: Row {
+                  required property var modelData
                   width: parent.width
                   spacing: Style.space(6)
 
@@ -909,189 +859,256 @@ Panel {
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.bodySmall
                     elide: Text.ElideRight
-                    width: parent.width - arGenre.width - arSongs.implicitWidth - arPlay.implicitWidth - parent.spacing * 3
-
-                    MouseArea {
-                      anchors.fill: parent
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: root.toggleArtist(modelData)
-                    }
+                    width: parent.width - srArtist.width - srPlay.implicitWidth - parent.spacing * 2
                   }
 
                   Text {
-                    id: arGenre
+                    id: srArtist
                     textFormat: Text.PlainText
-                    text: modelData.genre || ""
+                    text: modelData.artist
                     color: root.dim
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.caption
                     elide: Text.ElideRight
-                    width: parent.width * 0.18
+                    width: parent.width * 0.28
                   }
 
                   ActionButton {
-                    id: arSongs
-                    text: artistDelegate.expanded ? "Hide" : "Songs"
-                    fontSize: Style.font.caption
-                    padding: Style.space(2)
-                    onClicked: root.toggleArtist(modelData)
-                  }
-
-                  ActionButton {
-                    id: arPlay
+                    id: srPlay
                     text: "Play"
                     fontSize: Style.font.caption
                     padding: Style.space(2)
-                    enabled: !root.busy
-                    onClicked: root.playArtist(modelData)
+                    onClicked: root.playUri(modelData.uri)
                   }
                 }
+              }
+            }
+          }
 
-                // Expanded: the artist's most popular tracks
-                Column {
-                  visible: artistDelegate.expanded
+          // ---------- Main artists ----------
+          Column {
+            width: parent.width
+            spacing: Style.space(10)
+
+            PanelSectionHeader {
+              text: "MAIN ARTISTS"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Column {
+              id: artistsCol
+              width: parent.width
+              spacing: Style.space(4)
+              visible: root.artists.length > 0
+
+              Repeater {
+                model: root.artists.slice(0, root.maxArtists)
+                delegate: Column {
+                  id: artistDelegate
+                  required property var modelData
+                  readonly property string artistId: modelData.id
+                  readonly property var expandedTracks: root.topTracks[artistDelegate.artistId] || []
+                  readonly property bool expanded: root.expandedArtist === artistDelegate.artistId
+
                   width: parent.width
-                  spacing: Style.space(2)
+                  spacing: Style.space(4)
 
-                  Text {
-                    visible: root.topTracksLoading === artistDelegate.artistId
-                    text: "Loading songs…"
-                    color: root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.caption
-                    wrapMode: Text.WordWrap
+                  Row {
                     width: parent.width
-                  }
+                    spacing: Style.space(6)
 
-                  Text {
-                    visible: root.topTracksLoading !== artistDelegate.artistId
-                      && artistDelegate.expandedTracks.length === 0
-                    text: "No songs found for this artist."
-                    color: root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.caption
-                    wrapMode: Text.WordWrap
-                    width: parent.width
-                  }
+                    Text {
+                      textFormat: Text.PlainText
+                      text: modelData.name
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      elide: Text.ElideRight
+                      width: parent.width - arGenre.width - arSongs.implicitWidth - arPlay.implicitWidth - parent.spacing * 3
 
-                  Repeater {
-                    model: artistDelegate.expandedTracks
-                    delegate: Row {
-                      required property var modelData
-                      width: parent.width
-                      spacing: Style.space(6)
-
-                      Text {
-                        textFormat: Text.PlainText
-                        text: "▸ " + modelData.name
-                        color: root.foreground
-                        font.family: root.fontFamily
-                        font.pixelSize: Style.font.caption
-                        elide: Text.ElideRight
-                        width: parent.width - ttPlay.implicitWidth - parent.spacing
+                      MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.toggleArtist(modelData)
                       }
+                    }
 
-                      ActionButton {
-                        id: ttPlay
-                        text: "Play"
-                        fontSize: Style.font.caption
-                        padding: Style.space(2)
-                        enabled: !root.busy
-                        onClicked: root.playUri(modelData.uri)
+                    Text {
+                      id: arGenre
+                      textFormat: Text.PlainText
+                      text: modelData.genre || ""
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      elide: Text.ElideRight
+                      width: parent.width * 0.18
+                    }
+
+                    ActionButton {
+                      id: arSongs
+                      text: artistDelegate.expanded ? "Hide" : "Songs"
+                      fontSize: Style.font.caption
+                      padding: Style.space(2)
+                      onClicked: root.toggleArtist(modelData)
+                    }
+
+                    ActionButton {
+                      id: arPlay
+                      text: "Play"
+                      fontSize: Style.font.caption
+                      padding: Style.space(2)
+                      enabled: !root.busy
+                      onClicked: root.playArtist(modelData)
+                    }
+                  }
+
+                  // Expanded: the artist's most popular tracks
+                  Column {
+                    visible: artistDelegate.expanded
+                    width: parent.width
+                    spacing: Style.space(2)
+
+                    Text {
+                      visible: root.topTracksLoading === artistDelegate.artistId
+                      text: "Loading songs…"
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      wrapMode: Text.WordWrap
+                      width: parent.width
+                    }
+
+                    Text {
+                      visible: root.topTracksLoading !== artistDelegate.artistId
+                        && artistDelegate.expandedTracks.length === 0
+                      text: "No songs found for this artist."
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      wrapMode: Text.WordWrap
+                      width: parent.width
+                    }
+
+                    Repeater {
+                      model: artistDelegate.expandedTracks
+                      delegate: Row {
+                        required property var modelData
+                        width: parent.width
+                        spacing: Style.space(6)
+
+                        Text {
+                          textFormat: Text.PlainText
+                          text: "▸ " + modelData.name
+                          color: root.foreground
+                          font.family: root.fontFamily
+                          font.pixelSize: Style.font.caption
+                          elide: Text.ElideRight
+                          width: parent.width - ttPlay.implicitWidth - parent.spacing
+                        }
+
+                        ActionButton {
+                          id: ttPlay
+                          text: "Play"
+                          fontSize: Style.font.caption
+                          padding: Style.space(2)
+                          enabled: !root.busy
+                          onClicked: root.playUri(modelData.uri)
+                        }
                       }
                     }
                   }
                 }
               }
             }
-          }
 
-          Text {
-            visible: root.artists.length === 0
-            text: root.favoriteArtists !== ""
-              ? "None of your Main artists were found on Spotify."
-              : "Tip: set Main artists in the plugin settings (e.g. Radiohead, Portishead), or log in to Spotify (under Playlists) to load your top artists."
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
-            width: parent.width
-          }
-        }
-
-        // ---------- Playlists ----------
-        Column {
-          width: parent.width
-          spacing: Style.space(10)
-
-          PanelSectionHeader {
-            text: "PLAYLISTS"
-            foreground: root.foreground
-            fontFamily: root.fontFamily
-          }
-
-          Column {
-            id: playlistsCol
-            width: parent.width
-            spacing: Style.space(4)
-            visible: root.playlists.length > 0
-
-            Repeater {
-              model: root.playlists
-              delegate: Row {
-                required property var modelData
-                width: parent.width
-                spacing: Style.space(6)
-
-                Text {
-                  textFormat: Text.PlainText
-                  text: modelData.name
-                  color: root.foreground
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.bodySmall
-                  elide: Text.ElideRight
-                  width: parent.width - plOwner.width - plOpen.implicitWidth - parent.spacing * 2
-                }
-
-                Text {
-                  id: plOwner
-                  textFormat: Text.PlainText
-                  text: modelData.owner
-                  color: root.dim
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.caption
-                  elide: Text.ElideRight
-                  width: parent.width * 0.28
-                }
-
-                ActionButton {
-                  id: plOpen
-                  text: "Open"
-                  fontSize: Style.font.caption
-                  padding: Style.space(2)
-                  onClicked: { root.openUri(modelData.uri); root.close() }
-                }
-              }
+            Text {
+              visible: root.artists.length === 0
+              text: root.favoriteArtists !== ""
+                ? "None of your Main artists were found on Spotify."
+                : "Tip: set Main artists in the plugin settings (e.g. Radiohead, Portishead), or log in to Spotify (under Playlists) to load your top artists."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+              width: parent.width
             }
           }
 
-          Text {
-            visible: root.playlists.length === 0 && root.statusLoaded
-            textFormat: Text.PlainText
-            text: root.loggingIn ? "Finish logging in to Spotify in your browser…"
-                : root.playlistsError !== "" ? root.playlistsError : "You have no playlists yet."
-            color: root.dim
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
+          // ---------- Playlists ----------
+          Column {
             width: parent.width
-          }
+            spacing: Style.space(10)
 
-          ActionButton {
-            visible: root.playlistsCanLogin && !root.loggingIn && root.playlists.length === 0
-            text: "Log in to Spotify"
-            fontSize: Style.font.caption
-            onClicked: root.logIn()
+            PanelSectionHeader {
+              text: "PLAYLISTS"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+            }
+
+            Column {
+              id: playlistsCol
+              width: parent.width
+              spacing: Style.space(4)
+              visible: root.playlists.length > 0
+
+              Repeater {
+                model: root.playlists.slice(0, root.maxPlaylists)
+                delegate: Row {
+                  required property var modelData
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: modelData.name
+                    color: root.foreground
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    elide: Text.ElideRight
+                    width: parent.width - plOwner.width - plOpen.implicitWidth - parent.spacing * 2
+                  }
+
+                  Text {
+                    id: plOwner
+                    textFormat: Text.PlainText
+                    text: modelData.owner
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                    elide: Text.ElideRight
+                    width: parent.width * 0.28
+                  }
+
+                  ActionButton {
+                    id: plOpen
+                    text: "Open"
+                    fontSize: Style.font.caption
+                    padding: Style.space(2)
+                    onClicked: { root.openUri(modelData.uri); root.close() }
+                  }
+                }
+              }
+            }
+
+            Text {
+              visible: root.playlists.length === 0 && root.statusLoaded
+              textFormat: Text.PlainText
+              text: root.loggingIn ? "Finish logging in to Spotify in your browser…"
+                  : root.playlistsError !== "" ? root.playlistsError : "You have no playlists yet."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+              width: parent.width
+            }
+
+            ActionButton {
+              visible: root.playlistsCanLogin && !root.loggingIn && root.playlists.length === 0
+              text: "Log in to Spotify"
+              fontSize: Style.font.caption
+              onClicked: root.logIn()
+            }
           }
         }
       }
