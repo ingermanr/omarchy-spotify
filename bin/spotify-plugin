@@ -8,9 +8,11 @@
 #
 # Commands:
 #   status          JSON with running/playing/title/artist/album/art (i.scdn.co only)
-#                   and position_ms/length_ms for the progress bar
+#                   position_ms/length_ms for the progress bar, shuffle and loop
 #   play-pause | next | previous | play | pause   D-Bus action
 #   volume <delta>  Nudge the volume by delta points (-100..100), clamped to 0..100%
+#   shuffle         Turn shuffle on or off
+#   repeat          Cycle repeat: off -> playlist -> track -> off
 #   launch          Start Spotify if not running
 #   search <query>  Search tracks via Spotify Web API (needs credentials)
 #   search -        Same, reading the query from the first line of stdin
@@ -127,6 +129,38 @@ dbus_call_action() {
     --method "$DBUS_IFACE.$action" >/dev/null 2>&1 || true
 }
 
+dbus_get_property() {
+  gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
+    --method org.freedesktop.DBus.Properties.Get "$DBUS_IFACE" "$1" 2>/dev/null
+}
+
+dbus_set_property() {
+  gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
+    --method org.freedesktop.DBus.Properties.Set "$DBUS_IFACE" "$1" "$2" >/dev/null 2>&1 || true
+}
+
+# Flip MPRIS Shuffle. Quietly does nothing when Spotify is not running.
+dbus_toggle_shuffle() {
+  local current
+  current=$(dbus_get_property Shuffle) || return 0
+  case "$current" in
+    *true*) dbus_set_property Shuffle "<false>" ;;
+    *false*) dbus_set_property Shuffle "<true>" ;;
+  esac
+}
+
+# Cycle MPRIS LoopStatus: None -> Playlist -> Track -> None. An unknown value
+# is left alone.
+dbus_cycle_repeat() {
+  local current
+  current=$(dbus_get_property LoopStatus) || return 0
+  case "$current" in
+    *"'None'"*) dbus_set_property LoopStatus "<'Playlist'>" ;;
+    *"'Playlist'"*) dbus_set_property LoopStatus "<'Track'>" ;;
+    *"'Track'"*) dbus_set_property LoopStatus "<'None'>" ;;
+  esac
+}
+
 # dbus_nudge_volume <delta>: add delta percentage points to the MPRIS volume.
 # Quietly does nothing when Spotify is not running, like the other actions.
 dbus_nudge_volume() {
@@ -206,6 +240,10 @@ def micros_to_ms(m):
 length_ms = micros_to_ms(re.search(r"'mpris:length': <u?int64 (-?\d+)>", metadata))
 position_ms = micros_to_ms(re.search(r"<int64 (-?\d+)>", gdbus_get("Position")))
 
+shuffle = "true" in gdbus_get("Shuffle")
+loop_match = re.search(r"<'(None|Playlist|Track)'>", gdbus_get("LoopStatus"))
+loop = loop_match.group(1) if loop_match else "None"
+
 print(json.dumps({
     "running": True,
     "playing": playing,
@@ -214,7 +252,9 @@ print(json.dumps({
     "album": album,
     "art": art,
     "position_ms": position_ms,
-    "length_ms": length_ms
+    "length_ms": length_ms,
+    "shuffle": shuffle,
+    "loop": loop
 }))
 PY
 }
@@ -1053,6 +1093,12 @@ case "$cmd" in
     ;;
   volume)
     dbus_nudge_volume "${1:-}"
+    ;;
+  shuffle)
+    dbus_toggle_shuffle
+    ;;
+  repeat)
+    dbus_cycle_repeat
     ;;
   launch)
     launch_hidden

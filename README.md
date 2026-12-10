@@ -33,6 +33,7 @@ and need a one-time [Spotify setup](#set-up-search-artists-and-playlists).
 | Bar icon: dimmed when Spotify is closed, normal when paused, bright while playing | ✓ | ✓ |
 | Left click opens the panel (and starts Spotify in the background if it is not running); right click plays/pauses; mouse wheel changes the volume | ✓ | ✓ |
 | Current track with title, artist, album and album art; previous, play/pause, next | ✓ | ✓ |
+| Shuffle on/off and repeat (off, playlist, track) buttons that show Spotify's current setting | ✓ | ✓ |
 | Progress bar with elapsed and total time | ✓ | ✓ |
 | Optional notification when the song changes (off by default) | ✓ | ✓ |
 | Optional "Artist – Title" beside the bar icon (off by default) | ✓ | ✓ |
@@ -152,9 +153,11 @@ self-contained. You can also call it from a shell:
 
 | Command | Description |
 | --- | --- |
-| `status` | JSON with running, playing, title, artist, album, album art URL (Spotify CDN only), and position and length in milliseconds |
+| `status` | JSON with running, playing, title, artist, album, album art URL (Spotify CDN only), position and length in milliseconds, shuffle (true/false) and loop (`None`, `Playlist` or `Track`) |
 | `play-pause` · `play` · `pause` · `next` · `previous` | Playback control |
 | `volume <delta>` | Change the volume by `delta` points (-100 to 100), kept within 0–100% |
+| `shuffle` | Turn shuffle on or off |
+| `repeat` | Cycle repeat: off → playlist → track → off |
 | `launch` | Start Spotify in the background (a hidden Hyprland workspace) if it is not running |
 | `show` | Bring the Spotify window to the current workspace and focus it, or start Spotify if it is not running |
 | `notify-track` | Show a desktop notification for the current track |
@@ -199,13 +202,14 @@ installed.
 | `tests/status-progress.sh` | `status` drops the playback position or track length, or passes a malformed or negative one |
 | `tests/bounded-responses.sh` | A Spotify answer is read past 2 MiB or 10 seconds, or a `curl` call has no size and time cap |
 | `tests/volume-step.sh` | `volume` leaves 0–100%, or accepts a delta that is not a small integer |
+| `tests/shuffle-repeat.sh` | `shuffle` does not flip the setting, `repeat` skips a step or sets an unknown value, or `status` drops either one |
 | `tests/artist-songs.sh` | `top-tracks` calls the endpoint Spotify removed, or shows a namesake's songs |
 | `tests/clear-messages.sh` | A message names environment variables instead of plugin settings, or an API failure shows as a raw HTTP or parse error |
 | `tests/persistent-login.sh` | The login is not saved privately, a token leaks to argv or output, an expiring token is not refreshed (or is refreshed twice at once), or `logout` keeps the login |
 | `tests/playlists-user.sh` | `playlists` calls the closed featured endpoint, or shows an empty list instead of explaining a missing or rejected token |
 | `tests/launch-hidden.sh` | `launch` shows Spotify instead of starting it on a hidden workspace, starts it twice, or `show` does not bring its window forward |
 | `tests/open-uri.sh` | `open-uri` fails with a shell error, or does not open the URI in the client or start Spotify with it |
-| `tests/qml-logic.sh` | The bar tooltip drops the title, artist or album, lets a long or multi-line field stretch it, or cuts an emoji in half; the bar label is not "Artist – Title" on one line; or a track change notifies while the setting is off, on the first status, or for the same track |
+| `tests/qml-logic.sh` | The bar tooltip drops the title, artist or album, lets a long or multi-line field stretch it, or cuts an emoji in half; the bar label is not "Artist – Title" on one line; a track change notifies while the setting is off, on the first status, or for the same track; or a shuffle or repeat click does not show the next mode at once |
 | `tests/search-groups.sh` | `search` makes more than one call, returns more than 5 per group, or passes a null entry or a URI that is not a plain Spotify ID of its type |
 | `tests/notify-track.sh` | `notify-track` leaves the body's markup unescaped, lets a title act as a `notify-send` option, or notifies with no track |
 

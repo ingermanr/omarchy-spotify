@@ -7,6 +7,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "Tooltip.js" as Tooltip
 import "TrackChange.js" as TrackChange
+import "PlaybackModes.js" as PlaybackModes
 
 // Spotify bar widget + popup panel. Playback control goes through the official
 // Spotify client via Mpris/D-Bus (no account needed). Track search and
@@ -29,6 +30,10 @@ Panel {
 
   readonly property bool running: status.running === true
   readonly property bool playing: running && status.playing === true
+  readonly property bool shuffle: running && status.shuffle === true
+  // MPRIS LoopStatus: "None", "Playlist" or "Track".
+  readonly property string loop: running && (status.loop === "Playlist" || status.loop === "Track")
+    ? status.loop : "None"
   readonly property string title: running ? (status.title || "") : ""
   readonly property string artist: running ? (status.artist || "") : ""
   readonly property string album: running ? (status.album || "") : ""
@@ -180,6 +185,16 @@ Panel {
   function prevTrack() {
     if (!running || busy) return
     run("previous", ["previous"])
+  }
+
+  function toggleShuffle() {
+    if (!running || busy) return
+    run("shuffle", ["shuffle"])
+  }
+
+  function cycleRepeat() {
+    if (!running || busy) return
+    run("repeat", ["repeat"])
   }
 
   // Mouse wheel over the bar icon nudges Spotify's volume, 5% per notch.
@@ -357,8 +372,22 @@ Panel {
       var last = lines.length > 0 ? lines[lines.length - 1].trim() : ""
       errorText = (last !== "" ? last : busyAction + " failed (exit " + exitCode + ")")
     }
+    var action = busyAction
     busyAction = ""
+    // Spotify reports a new shuffle or repeat mode only a moment later: show
+    // it now and confirm with a status read once Spotify has caught up.
+    if (exitCode === 0 && PlaybackModes.isModeAction(action)) {
+      status = PlaybackModes.afterAction(status, action)
+      modeConfirmTimer.restart()
+      return
+    }
     refresh()
+  }
+
+  Timer {
+    id: modeConfirmTimer
+    interval: 600
+    onTriggered: root.refresh()
   }
 
   onOpenedChanged: if (opened) { refresh(); refreshPlaylists(); refreshArtists() }
@@ -842,6 +871,36 @@ Panel {
                 text: "Next"
                 enabled: !root.busy
                 onClicked: root.nextTrack()
+              }
+            }
+
+            Row {
+              id: modesRow
+              width: parent.width
+              spacing: Style.space(10)
+
+              readonly property real cellWidth: (width - spacing) / 2
+
+              ActionButton {
+                width: modesRow.cellWidth
+                iconText: root.shuffle ? String.fromCodePoint(0xF049D)   // nf-md-shuffle
+                                       : String.fromCodePoint(0xF049E)   // nf-md-shuffle-disabled
+                text: root.shuffle ? "Shuffle on" : "Shuffle off"
+                active: root.shuffle
+                enabled: !root.busy
+                onClicked: root.toggleShuffle()
+              }
+
+              ActionButton {
+                width: modesRow.cellWidth
+                iconText: root.loop === "Track" ? String.fromCodePoint(0xF0458)      // nf-md-repeat-once
+                        : root.loop === "Playlist" ? String.fromCodePoint(0xF0456)   // nf-md-repeat
+                        : String.fromCodePoint(0xF0457)                              // nf-md-repeat-off
+                text: root.loop === "Track" ? "Repeat track"
+                    : root.loop === "Playlist" ? "Repeat all" : "Repeat off"
+                active: root.loop !== "None"
+                enabled: !root.busy
+                onClicked: root.cycleRepeat()
               }
             }
 
