@@ -53,4 +53,13 @@ TestCase {
       title: "   ", artist: undefined, album: null }),
       "Spotify · Playing")
   }
+
+  // The optional bar label: "Artist – Title" on one line, empty with no track.
+  function test_bar_label() {
+    compare(Tooltip.barLabel({ running: true, title: "Song", artist: "Band" }), "Band – Song")
+    compare(Tooltip.barLabel({ running: true, title: "Song", artist: "" }), "Song")
+    compare(Tooltip.barLabel({ running: true, title: "", artist: "Band" }), "")
+    compare(Tooltip.barLabel({ running: false, title: "Song", artist: "Band" }), "")
+    compare(Tooltip.barLabel({ running: true, title: "Two\nlines", artist: " Band " }), "Band – Two lines")
+  }
 }

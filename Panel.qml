@@ -522,27 +522,63 @@ Panel {
   // bar's width; the icon slot keeps its height.
   readonly property bool vertical: bar ? bar.vertical : false
   readonly property int barSize: bar ? bar.barSize : Style.bar.sizeHorizontal
-  implicitWidth: root.vertical ? Math.max(root.barSize, button.implicitWidth) : button.implicitWidth
+  // Optional "Artist – Title" beside the icon, on horizontal bars only, the way
+  // the active-window widget shows its title.
+  readonly property bool showTrackOnBar: setting("showTrackOnBar", false) === true
+  readonly property string barText: Tooltip.barLabel({ running: running, title: title, artist: artist })
+  readonly property bool barLabelShown: showTrackOnBar && !vertical && barText !== ""
+  readonly property real barLabelGap: Style.space(8)
+  implicitWidth: root.vertical ? Math.max(root.barSize, button.implicitWidth)
+    : button.implicitWidth + (root.barLabelShown ? barLabel.width + root.barLabelGap : 0)
   implicitHeight: button.implicitHeight
+
+  // Left click opens the panel (starting Spotify hidden when it is closed);
+  // right click plays or pauses. The icon and the bar label share it.
+  function barPressed(b) {
+    if (b === Qt.RightButton) togglePlayback()
+    else {
+      if (statusLoaded && !running) launchSpotify()
+      toggle()
+    }
+  }
 
   BarIconButton {
     id: button
-    anchors.fill: parent
+    anchors.left: parent.left
+    anchors.top: parent.top
+    anchors.bottom: parent.bottom
+    width: root.barLabelShown ? implicitWidth : parent.width
     bar: root.bar
     text: String.fromCodePoint(0xF04C7)   // md-spotify
     opacity: !root.running ? 0.25 : (root.playing ? 1 : 0.6)
     tooltipText: root.tooltip
-    onPressed: function(b) {
-      if (b === Qt.RightButton) root.togglePlayback()
-      else {
-        if (root.statusLoaded && !root.running) root.launchSpotify()
-        root.toggle()
-      }
-    }
+    onPressed: function(b) { root.barPressed(b) }
     onWheelMoved: function(delta) {
       var wheel = Util.wheelSteps(root.wheelAccumulator, delta)
       root.wheelAccumulator = wheel.remainder
       root.nudgeVolume(wheel.steps)
+    }
+  }
+
+  Text {
+    id: barLabel
+    visible: root.barLabelShown
+    anchors.left: button.right
+    anchors.verticalCenter: parent.verticalCenter
+    width: Math.min(Style.space(220), implicitWidth)
+    textFormat: Text.PlainText
+    text: root.barText
+    elide: Text.ElideRight
+    color: root.bar ? root.bar.barForeground : Commons.Color.foreground
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.body
+    opacity: root.playing ? 0.85 : 0.6
+
+    MouseArea {
+      anchors.fill: parent
+      acceptedButtons: Qt.LeftButton | Qt.RightButton
+      cursorShape: Qt.PointingHandCursor
+      onPressed: function(mouse) { root.barPressed(mouse.button) }
     }
   }
 

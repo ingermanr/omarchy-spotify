@@ -20,7 +20,8 @@
     "defaultSection": "right",
     "defaults": {
       "refreshIntervalSec": 5,
-      "notifyOnTrackChange": false
+      "notifyOnTrackChange": false,
+      "showTrackOnBar": false
     },
     "schema": [
       {
@@ -38,6 +39,13 @@
         "label": "Notify when the song changes",
         "defaultValue": false,
         "description": "Show a desktop notification with the title, artist and album each time a new song starts."
+      },
+      {
+        "key": "showTrackOnBar",
+        "type": "boolean",
+        "label": "Show the song on the bar",
+        "defaultValue": false,
+        "description": "Show \"Artist – Title\" beside the bar icon on horizontal bars, trimmed to a fixed width."
       },
       {
         "key": "favoriteArtists",

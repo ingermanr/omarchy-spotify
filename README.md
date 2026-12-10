@@ -35,6 +35,7 @@ and need a one-time [Spotify setup](#set-up-search-artists-and-playlists).
 | Current track with title, artist, album and album art; previous, play/pause, next | ✓ | ✓ |
 | Progress bar with elapsed and total time | ✓ | ✓ |
 | Optional notification when the song changes (off by default) | ✓ | ✓ |
+| Optional "Artist – Title" beside the bar icon (off by default) | ✓ | ✓ |
 | Track search (Enter searches, Esc clears) | | ✓ |
 | *Main artists*, each with its best-known songs | | ✓ |
 | Your own playlists, played with one click | | ✓ |
@@ -112,6 +113,7 @@ Change them with `omarchy bar set io.github.ingermanr.spotify <key> <value>`.
 | --- | --- | --- |
 | `refreshIntervalSec` | `5` | Status polling interval in seconds (2–300). |
 | `notifyOnTrackChange` | `false` | Show a desktop notification with the title, artist and album when a new song starts. It can arrive up to one polling interval late. |
+| `showTrackOnBar` | `false` | Show "Artist – Title" beside the bar icon on horizontal bars, trimmed to a fixed width. |
 | `favoriteArtists` | empty | Comma-separated artists for the *Main artists* list. Empty uses your personal top artists when you are logged in. |
 | `spotifyClientId` | empty | Spotify app Client ID, needed to log in. |
 | `spotifyClientSecret` | empty | Optional. Spotify app Client Secret, for search without logging in. Stored in plain text. |
@@ -203,7 +205,7 @@ installed.
 | `tests/playlists-user.sh` | `playlists` calls the closed featured endpoint, or shows an empty list instead of explaining a missing or rejected token |
 | `tests/launch-hidden.sh` | `launch` shows Spotify instead of starting it on a hidden workspace, starts it twice, or `show` does not bring its window forward |
 | `tests/open-uri.sh` | `open-uri` fails with a shell error, or does not open the URI in the client or start Spotify with it |
-| `tests/qml-logic.sh` | The bar tooltip drops the title, artist or album, lets a long or multi-line field stretch it, or cuts an emoji in half; or a track change notifies while the setting is off, on the first status, or for the same track |
+| `tests/qml-logic.sh` | The bar tooltip drops the title, artist or album, lets a long or multi-line field stretch it, or cuts an emoji in half; the bar label is not "Artist – Title" on one line; or a track change notifies while the setting is off, on the first status, or for the same track |
 | `tests/notify-track.sh` | `notify-track` leaves the body's markup unescaped, lets a title act as a `notify-send` option, or notifies with no track |
 
 ## Changelog

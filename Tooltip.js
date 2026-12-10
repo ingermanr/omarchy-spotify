@@ -40,3 +40,13 @@ function build(info) {
   }
   return lines.join("\n")
 }
+
+// The optional text beside the bar icon: "Artist – Title" on one line. The bar
+// elides it to a fixed width, so it is only flattened here, not clipped.
+function barLabel(info) {
+  var flat = function(text) { return String(text || "").replace(/\s+/g, " ").trim() }
+  var title = flat(info.title)
+  if (!info.running || !title) return ""
+  var artist = flat(info.artist)
+  return artist ? artist + " – " + title : title
+}
