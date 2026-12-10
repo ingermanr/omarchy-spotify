@@ -904,6 +904,19 @@ except Exception:
   echo "$result"
 }
 
+# Open a Spotify URI in the client (e.g. spotify:track:xxxx), starting
+# Spotify with it when the client is not running.
+open_uri() {
+  local uri="${1:-}"
+  [[ -n "$uri" ]] || return 0
+  if is_running; then
+    gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
+      --method org.mpris.MediaPlayer2.Player.OpenUri "$uri" >/dev/null 2>&1 || true
+  else
+    nohup spotify "$uri" >/dev/null 2>&1 &
+  fi
+}
+
 # Play a Spotify context (artist/album/playlist) or a single track through the
 # Web API when a user-scoped token is available; otherwise open it in the client.
 play_uri() {
@@ -1044,16 +1057,7 @@ case "$cmd" in
     sp_doctor
     ;;
   open-uri)
-    # Open a Spotify URI in the client (e.g. spotify:track:xxxx)
-    local uri="${1:-}"
-    if [[ -n "$uri" ]]; then
-      if is_running; then
-        gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
-          --method org.mpris.MediaPlayer2.Player.OpenUri "$uri" >/dev/null 2>&1 || true
-      else
-        nohup spotify "$uri" >/dev/null 2>&1 &
-      fi
-    fi
+    open_uri "${1:-}"
     ;;
   *)
     echo '{"error": "unknown command"}' >&2
