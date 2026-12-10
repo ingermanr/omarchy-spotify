@@ -148,7 +148,7 @@ Panel {
     if (TrackChange.shouldNotify(notifyOnTrackChange, statusLoaded, lastTrackKey, trackKey)
         && !notifyProc.running)
       notifyProc.running = true
-    lastTrackKey = trackKey
+    lastTrackKey = TrackChange.remember(lastTrackKey, trackKey)
     statusStampMs = Date.now()
     nowMs = statusStampMs
     statusLoaded = true

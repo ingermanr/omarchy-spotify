@@ -39,4 +39,15 @@ TestCase {
   function test_track_after_spotify_starts_notifies() {
     verify(TrackChange.shouldNotify(true, true, "", TrackChange.key(song)))
   }
+
+  // A status read that briefly comes back empty must not re-announce the song.
+  function test_empty_read_keeps_the_last_track() {
+    var last = TrackChange.remember(TrackChange.key(song), "")
+    compare(last, TrackChange.key(song))
+    verify(!TrackChange.shouldNotify(true, true, last, TrackChange.key(song)))
+  }
+
+  function test_new_track_is_remembered() {
+    compare(TrackChange.remember(TrackChange.key(song), TrackChange.key(other)), TrackChange.key(other))
+  }
 }

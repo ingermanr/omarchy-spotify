@@ -12,3 +12,10 @@ function key(status) {
 function shouldNotify(enabled, loaded, previousKey, currentKey) {
   return enabled === true && loaded === true && currentKey !== "" && currentKey !== previousKey
 }
+
+// The track to compare the next status with. An empty read (a failed poll, or
+// Spotify briefly reporting no track) keeps the last one, so the same song is
+// not announced again once the read recovers.
+function remember(previousKey, currentKey) {
+  return currentKey !== "" ? currentKey : previousKey
+}
