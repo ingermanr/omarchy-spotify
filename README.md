@@ -36,7 +36,7 @@ and need a one-time [Spotify setup](#set-up-search-artists-and-playlists).
 | Progress bar with elapsed and total time | ✓ | ✓ |
 | Track search (Enter searches, Esc clears) | | ✓ |
 | *Main artists*, each with its best-known songs | | ✓ |
-| Your own playlists | | ✓ |
+| Your own playlists, played with one click | | ✓ |
 
 Playback talks to the Spotify client on your desktop (MPRIS over D-Bus), so it
 needs no account setup. The other features use the Spotify Web API, which

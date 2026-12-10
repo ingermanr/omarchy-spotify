@@ -322,12 +322,6 @@ Panel {
     if (topTracksLoading === id) topTracksLoading = ""
   }
 
-  function openUri(uri) {
-    if (!uri || busy) return
-    run("open-uri", ["open-uri", uri])
-    root.close()
-  }
-
   function finishAction(exitCode) {
     if (exitCode !== 0) {
       var lines = String(actionErr.text || "").trim().split("\n")
@@ -1066,7 +1060,7 @@ Panel {
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.bodySmall
                     elide: Text.ElideRight
-                    width: parent.width - plOwner.width - plOpen.implicitWidth - parent.spacing * 2
+                    width: parent.width - plOwner.width - plPlay.implicitWidth - parent.spacing * 2
                   }
 
                   Text {
@@ -1081,11 +1075,11 @@ Panel {
                   }
 
                   ActionButton {
-                    id: plOpen
-                    text: "Open"
+                    id: plPlay
+                    text: "Play"
                     fontSize: Style.font.caption
                     padding: Style.space(2)
-                    onClicked: { root.openUri(modelData.uri); root.close() }
+                    onClicked: root.playUri(modelData.uri)
                   }
                 }
               }
