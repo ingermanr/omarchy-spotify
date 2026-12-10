@@ -40,4 +40,17 @@ TestCase {
       title: "Two\nlines", artist: "Band", album: "" }),
       "Spotify · Playing\nTwo lines\nBand")
   }
+
+  function test_clip_never_splits_an_emoji() {
+    var title = new Array(59).join("a") + "🎵🎵🎵"   // 58 letters, then emoji
+    var line = Tooltip.build({ loaded: true, running: true, state: "Playing",
+      title: title, artist: "", album: "" }).split("\n")[1]
+    compare(line, new Array(59).join("a") + "🎵…")
+  }
+
+  function test_blank_or_missing_fields_are_skipped() {
+    compare(Tooltip.build({ loaded: true, running: true, state: "Playing",
+      title: "   ", artist: undefined, album: null }),
+      "Spotify · Playing")
+  }
 }

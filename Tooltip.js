@@ -4,10 +4,28 @@
 // with no width limit, so each field is flattened to one line and clipped.
 var MAX_FIELD = 60
 
+// The string as code points: a surrogate pair (an emoji, say) stays whole.
+// Array.from would do this, but the QML engine splits by UTF-16 units.
+function codePoints(text) {
+  var out = []
+  for (var i = 0; i < text.length; i++) {
+    var high = text.charCodeAt(i)
+    var low = i + 1 < text.length ? text.charCodeAt(i + 1) : 0
+    if (high >= 0xD800 && high <= 0xDBFF && low >= 0xDC00 && low <= 0xDFFF) {
+      out.push(text.substr(i, 2))
+      i++
+    } else {
+      out.push(text.charAt(i))
+    }
+  }
+  return out
+}
+
+// Counts code points, not UTF-16 units, so an emoji is never cut in half.
 function clip(text) {
-  var line = String(text || "").replace(/\s+/g, " ").trim()
-  if (line.length <= MAX_FIELD) return line
-  return line.slice(0, MAX_FIELD - 1) + "…"
+  var chars = codePoints(String(text || "").replace(/\s+/g, " ").trim())
+  if (chars.length <= MAX_FIELD) return chars.join("")
+  return chars.slice(0, MAX_FIELD - 1).join("") + "…"
 }
 
 // info: { loaded, running, state, title, artist, album }
