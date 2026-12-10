@@ -36,7 +36,7 @@ and need a one-time [Spotify setup](#set-up-search-artists-and-playlists).
 | Progress bar with elapsed and total time | ✓ | ✓ |
 | Optional notification when the song changes (off by default) | ✓ | ✓ |
 | Optional "Artist – Title" beside the bar icon (off by default) | ✓ | ✓ |
-| Track search (Enter searches, Esc clears) | | ✓ |
+| Search for songs, artists and playlists, shown in groups (Enter searches; Esc, ✕ or an empty query clears) | | ✓ |
 | *Main artists*, each with its best-known songs | | ✓ |
 | Your own playlists, played with one click | | ✓ |
 
@@ -158,7 +158,7 @@ self-contained. You can also call it from a shell:
 | `launch` | Start Spotify in the background (a hidden Hyprland workspace) if it is not running |
 | `show` | Bring the Spotify window to the current workspace and focus it, or start Spotify if it is not running |
 | `notify-track` | Show a desktop notification for the current track |
-| `search <query>` | Search tracks (`search -` reads the query from stdin) |
+| `search <query>` | Search tracks, artists and playlists, up to 5 of each (`search -` reads the query from stdin) |
 | `playlists` | Your own playlists (needs the login or an access token) |
 | `artists` | Main artists (favourites or top artists) |
 | `top-tracks <artist_id>` | An artist's best-known songs, found through track search |
@@ -206,6 +206,7 @@ installed.
 | `tests/launch-hidden.sh` | `launch` shows Spotify instead of starting it on a hidden workspace, starts it twice, or `show` does not bring its window forward |
 | `tests/open-uri.sh` | `open-uri` fails with a shell error, or does not open the URI in the client or start Spotify with it |
 | `tests/qml-logic.sh` | The bar tooltip drops the title, artist or album, lets a long or multi-line field stretch it, or cuts an emoji in half; the bar label is not "Artist – Title" on one line; or a track change notifies while the setting is off, on the first status, or for the same track |
+| `tests/search-groups.sh` | `search` makes more than one call, returns more than 5 per group, or passes a null entry or a URI that is not a plain Spotify ID of its type |
 | `tests/notify-track.sh` | `notify-track` leaves the body's markup unescaped, lets a title act as a `notify-send` option, or notifies with no track |
 
 ## Changelog

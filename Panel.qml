@@ -95,7 +95,12 @@ Panel {
   property string errorText: ""
   readonly property bool busy: busyAction !== ""
 
+  // Search answers in three groups; each list holds at most 5 entries.
   property var searchResults: []
+  property var searchArtists: []
+  property var searchPlaylists: []
+  readonly property bool hasSearchResults:
+    searchResults.length + searchArtists.length + searchPlaylists.length > 0
   property var playlists: []
   property string playlistsError: ""
   // The helper says when logging in would fix the playlists.
@@ -216,6 +221,7 @@ Panel {
     busyAction = "search"
     searchProc.query = query
     searchProc.generation = credentialGeneration
+    searchProc.searchGeneration = searchGeneration
     searchProc.command = [root.cli, "search", "-"]
     searchProc.environment = root.envVars
     searchProc.running = true
@@ -227,6 +233,8 @@ Panel {
     var parsed = null
     try { parsed = JSON.parse(String(raw).trim()) } catch (e) { parsed = null }
     searchResults = (parsed && parsed.tracks) ? parsed.tracks : []
+    searchArtists = (parsed && parsed.artists) ? parsed.artists : []
+    searchPlaylists = (parsed && parsed.playlists) ? parsed.playlists : []
     if (parsed && parsed.error) errorText = parsed.error
     else if (exitCode !== 0) {
       var lines = String(stderrText || "").trim().split("\n")
@@ -235,10 +243,26 @@ Panel {
     }
   }
 
+  // Clearing also drops the answer of a search still running.
+  property int searchGeneration: 0
+  function clearSearchResults() {
+    searchGeneration++
+    searchResults = []
+    searchArtists = []
+    searchPlaylists = []
+  }
+
+  // Back to the default view: empty query, no results, scrolled to the top.
+  function resetSearch() {
+    if (searchField.text !== "") searchField.clear()
+    clearSearchResults()
+    panelFlick.contentY = 0
+  }
+
   function resetApiState() {
     credentialGeneration++
     errorText = ""
-    searchResults = []
+    clearSearchResults()
     playlists = []
     playlistsError = ""
     playlistsCanLogin = false
@@ -381,6 +405,7 @@ Panel {
     id: searchProc
     property string query: ""
     property int generation: 0
+    property int searchGeneration: 0
     environment: root.envVars
     stdinEnabled: true
     stdout: StdioCollector { id: searchOut; waitForEnd: true }
@@ -391,8 +416,9 @@ Panel {
     }
     onExited: function(exitCode, exitStatus) {
       var generation = searchProc.generation
+      var searchGeneration = searchProc.searchGeneration
       Qt.callLater(function() {
-        if (generation === root.credentialGeneration)
+        if (generation === root.credentialGeneration && searchGeneration === root.searchGeneration)
           root.applySearchResults(exitCode, searchOut.text, searchErr.text)
         root.busyAction = ""
       })
@@ -836,7 +862,7 @@ Panel {
             spacing: Style.space(10)
 
             PanelSectionHeader {
-              text: "SEARCH TRACKS"
+              text: "SEARCH"
               foreground: root.foreground
               fontFamily: root.fontFamily
             }
@@ -849,23 +875,38 @@ Panel {
               TextField {
                 id: searchField
                 width: parent.width - searchButton.implicitWidth - Style.space(6)
-                placeholderText: "Search tracks…"
+                  - (clearSearchButton.visible ? clearSearchButton.implicitWidth + Style.space(6) : 0)
+                placeholderText: "Search songs, artists and playlists…"
                 foreground: root.foreground
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
                 onAccepted: root.doSearch()
-                onTextChanged: root.searchQuery = text
+                // An emptied query brings the panel back to its default view.
+                onTextChanged: {
+                  root.searchQuery = text
+                  if (text === "" && root.hasSearchResults) root.resetSearch()
+                }
                 // First Escape clears the query and results; once empty, it
                 // falls through to the panel and closes it as usual.
                 Keys.onEscapePressed: function(event) {
-                  if (text === "" && root.searchResults.length === 0) {
+                  if (text === "" && !root.hasSearchResults) {
                     event.accepted = false
                     return
                   }
-                  clear()
-                  root.searchResults = []
+                  root.resetSearch()
                   event.accepted = true
                 }
+              }
+
+              Button {
+                id: clearSearchButton
+                visible: searchField.text !== "" || root.hasSearchResults
+                text: "✕"
+                fontSize: Style.font.bodySmall
+                fontFamily: root.fontFamily
+                foreground: root.foreground
+                bordered: true
+                onClicked: root.resetSearch()
               }
 
               Button {
@@ -884,7 +925,9 @@ Panel {
               id: searchResultsCol
               width: parent.width
               spacing: Style.space(4)
-              visible: root.searchResults.length > 0
+              visible: root.hasSearchResults
+
+              SearchGroupLabel { text: "SONGS"; visible: root.searchResults.length > 0 }
 
               Repeater {
                 model: root.searchResults
@@ -916,6 +959,75 @@ Panel {
 
                   ActionButton {
                     id: srPlay
+                    text: "Play"
+                    fontSize: Style.font.caption
+                    padding: Style.space(2)
+                    onClicked: root.playUri(modelData.uri)
+                  }
+                }
+              }
+
+              SearchGroupLabel { text: "ARTISTS"; visible: root.searchArtists.length > 0 }
+
+              Repeater {
+                model: root.searchArtists
+                delegate: Row {
+                  required property var modelData
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: modelData.name
+                    color: root.foreground
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    elide: Text.ElideRight
+                    width: parent.width - saPlay.implicitWidth - parent.spacing
+                  }
+
+                  ActionButton {
+                    id: saPlay
+                    text: "Play"
+                    fontSize: Style.font.caption
+                    padding: Style.space(2)
+                    onClicked: root.playUri(modelData.uri)
+                  }
+                }
+              }
+
+              SearchGroupLabel { text: "PLAYLISTS"; visible: root.searchPlaylists.length > 0 }
+
+              Repeater {
+                model: root.searchPlaylists
+                delegate: Row {
+                  required property var modelData
+                  width: parent.width
+                  spacing: Style.space(6)
+
+                  Text {
+                    textFormat: Text.PlainText
+                    text: modelData.name
+                    color: root.foreground
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.bodySmall
+                    elide: Text.ElideRight
+                    width: parent.width - spOwner.width - spPlay.implicitWidth - parent.spacing * 2
+                  }
+
+                  Text {
+                    id: spOwner
+                    textFormat: Text.PlainText
+                    text: modelData.owner
+                    color: root.dim
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.caption
+                    elide: Text.ElideRight
+                    width: parent.width * 0.28
+                  }
+
+                  ActionButton {
+                    id: spPlay
                     text: "Play"
                     fontSize: Style.font.caption
                     padding: Style.space(2)
@@ -1157,6 +1269,16 @@ Panel {
   }
 
   // ---------- Reusable components ----------
+  // Small dim caption above each group of search results.
+  component SearchGroupLabel: Text {
+    textFormat: Text.PlainText
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    font.bold: true
+    topPadding: Style.space(4)
+  }
+
   component ActionButton: Button {
     iconSize: Style.font.title
     fontSize: Style.font.bodySmall

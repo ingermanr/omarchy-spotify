@@ -418,26 +418,46 @@ sp_api_search() {
   local encoded payload
   encoded=$(printf '%s' "$query" | jq -sRr @uri)
   if ! payload=$(curl_bearer "$token" \
-    "https://api.spotify.com/v1/search?q=$encoded&type=track&limit=10" -fsS -m 10 2>/dev/null); then
-    echo '{"tracks": [], "error": "Spotify did not answer the search. Check your connection, or your credentials may have been rejected."}'
+    "https://api.spotify.com/v1/search?q=$encoded&type=track%2Cartist%2Cplaylist&limit=5" -fsS -m 10 2>/dev/null); then
+    echo '{"tracks": [], "artists": [], "playlists": [], "error": "Spotify did not answer the search. Check your connection, or your credentials may have been rejected."}'
     return 0
   fi
   printf '%s' "$payload" | python3 -c '
-import json, sys
+import json, re, sys
+
+def items(data, kind, uri_type):
+    # Spotify leaves some entries null; a URI must be a plain ID of the
+    # expected type, since play-uri puts it in a JSON request body.
+    out = []
+    for item in ((data.get(kind) or {}).get("items") or []):
+        if not isinstance(item, dict):
+            continue
+        uri = str(item.get("uri") or "")
+        if re.fullmatch(r"spotify:%s:[A-Za-z0-9]+" % uri_type, uri):
+            out.append(item)
+    return out
+
 try:
     data = json.loads(sys.stdin.read())
-    tracks = []
-    for t in data.get("tracks", {}).get("items", []):
-        tracks.append({
-            "name": t.get("name", ""),
-            "artist": ", ".join(a.get("name","") for a in t.get("artists", [])),
-            "album": t.get("album", {}).get("name", ""),
-            "uri": t.get("uri", ""),
-            "id": t.get("id", "")
-        })
-    print(json.dumps({"tracks": tracks}))
+    tracks = [{
+        "name": t.get("name", ""),
+        "artist": ", ".join(a.get("name", "") for a in t.get("artists") or [] if isinstance(a, dict)),
+        "album": (t.get("album") or {}).get("name", ""),
+        "uri": t["uri"],
+        "id": t.get("id", "")
+    } for t in items(data, "tracks", "track")]
+    artists = [{"name": a.get("name", ""), "uri": a["uri"], "id": a.get("id", "")}
+               for a in items(data, "artists", "artist")]
+    playlists = [{
+        "name": p.get("name", ""),
+        "owner": (p.get("owner") or {}).get("display_name", ""),
+        "uri": p["uri"],
+        "id": p.get("id", "")
+    } for p in items(data, "playlists", "playlist")]
+    print(json.dumps({"tracks": tracks, "artists": artists, "playlists": playlists}))
 except Exception:
-    print(json.dumps({"tracks": [], "error": "Spotify returned an unexpected response."}))
+    print(json.dumps({"tracks": [], "artists": [], "playlists": [],
+                      "error": "Spotify returned an unexpected response."}))
 '
 }
 
