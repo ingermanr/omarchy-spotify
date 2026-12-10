@@ -5,6 +5,7 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
+import "Tooltip.js" as Tooltip
 
 // Spotify bar widget + popup panel. Playback control goes through the official
 // Spotify client via Mpris/D-Bus (no account needed). Track search and
@@ -122,14 +123,10 @@ Panel {
     return "Paused"
   }
 
-  readonly property string tooltip: {
-    if (!statusLoaded) return "Spotify"
-    if (!running) return "Spotify not running · Click to start it in the background"
-    var t = "Spotify · " + stateLabel
-    if (title) t += " · " + title
-    if (artist) t += " · " + artist
-    return t
-  }
+  readonly property string tooltip: Tooltip.build({
+    loaded: statusLoaded, running: running, state: stateLabel,
+    title: title, artist: artist, album: album
+  })
 
   // ---------- Actions ----------
   function refresh() {

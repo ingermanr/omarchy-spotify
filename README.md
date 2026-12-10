@@ -176,11 +176,12 @@ omarchy plugin validate ~/.config/omarchy/plugins/io.github.ingermanr.spotify
 Run the tests:
 
 ```bash
-for t in tests/*-*.sh; do "$t"; done
+for t in tests/*.sh; do [[ "$t" == */lib.sh ]] || "$t"; done
 ```
 
 The tests run the helper against `curl` and `python3` shims and a fake HTTPS
-handler, so they make no network requests.
+handler, so they make no network requests. `tests/tooltip.sh` checks the bar
+tooltip with Qt's `qmltestrunner`, and skips when it is not installed.
 
 | Test | Fails when |
 | --- | --- |
@@ -196,6 +197,9 @@ handler, so they make no network requests.
 | `tests/clear-messages.sh` | A message names environment variables instead of plugin settings, or an API failure shows as a raw HTTP or parse error |
 | `tests/persistent-login.sh` | The login is not saved privately, a token leaks to argv or output, an expiring token is not refreshed (or is refreshed twice at once), or `logout` keeps the login |
 | `tests/playlists-user.sh` | `playlists` calls the closed featured endpoint, or shows an empty list instead of explaining a missing or rejected token |
+| `tests/launch-hidden.sh` | `launch` shows Spotify instead of starting it on a hidden workspace, starts it twice, or `show` does not bring its window forward |
+| `tests/open-uri.sh` | `open-uri` fails with a shell error, or does not open the URI in the client or start Spotify with it |
+| `tests/tooltip.sh` | The bar tooltip drops the title, artist or album, or lets a long or multi-line field stretch it |
 
 ## Changelog
 
