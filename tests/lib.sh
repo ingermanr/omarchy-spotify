@@ -154,6 +154,9 @@ def _fake_https_open(self, req):
         return _respond(req, 401, '{"error": {"status": 401, "message": "The access token expired"}}')
     if account == "tok-LIMITED":
         return _respond(req, 429, '{"error": {"status": 429, "message": "Rate limited"}}')
+    if "/v1/playlists/NOTMINE/" in url:
+        # Spotify may refuse the songs of a playlist that is not yours.
+        return _respond(req, 403, '{"error": {"status": 403, "message": "Forbidden"}}')
     if url == "https://api.spotify.com/v1/me":
         body = '{"id": "user-of-%s", "display_name": "Spotify User"}' % account
     elif "me/top/artists" in url:
@@ -170,6 +173,14 @@ def _fake_https_open(self, req):
                 '{"name": "%s for %s", "uri": "spotify:track:t", "artists": [{"id": "abc123", "name": "A"}], "album": {"name": "B"}, "duration_ms": 1},'
                 '{"name": "NAMESAKE-TRACK", "uri": "spotify:track:n", "artists": [{"id": "other", "name": "A"}], "album": {"name": "C"}, "duration_ms": 1}'
                 ']}}') % (TRACK, account)
+    elif "/v1/playlists/" in url and "/items" in url:
+        # A song, a removed song (null), a local file and a podcast episode.
+        body = ('{"items": ['
+                '{"item": {"type": "track", "name": "%s in playlist for %s", "uri": "spotify:track:pt", "artists": [{"name": "A"}], "album": {"name": "B"}, "duration_ms": 1}},'
+                '{"item": null},'
+                '{"is_local": true, "item": {"type": "track", "name": "LOCAL-FILE", "uri": "spotify:local:x", "artists": [], "album": {}}},'
+                '{"item": {"type": "episode", "name": "PODCAST-EPISODE", "uri": "spotify:episode:e"}}'
+                ']}') % (TRACK, account)
     else:
         body = "{}"
     return _respond(req, 200, body)

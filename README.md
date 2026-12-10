@@ -40,6 +40,7 @@ and need a one-time [Spotify setup](#set-up-search-artists-and-playlists).
 | Search for songs, artists and playlists, shown in groups (Enter searches; Esc, ✕ or an empty query clears) | | ✓ |
 | *Main artists*, each with its best-known songs | | ✓ |
 | Your own playlists, played with one click | | ✓ |
+| The songs of each playlist: play one and the playlist goes on from there | | ✓ |
 
 Playback talks to the Spotify client on your desktop (MPRIS over D-Bus), so it
 needs no account setup. The other features use the Spotify Web API, which
@@ -165,7 +166,8 @@ self-contained. You can also call it from a shell:
 | `playlists` | Your own playlists (needs the login or an access token) |
 | `artists` | Main artists (favourites or top artists) |
 | `top-tracks <artist_id>` | An artist's best-known songs, found through track search |
-| `play-uri <uri>` | Play a context or track |
+| `playlist-tracks <playlist_id>` | The first 20 songs of a playlist (Spotify may refuse playlists that are not yours) |
+| `play-uri <uri> [<track_uri>]` | Play a context or track; with a track, start the playlist or album at that song |
 | `play-tracks <uri>...` | Queue several tracks |
 | `play-artist-top <id>` | Play an artist's best-known songs |
 | `open-uri <uri>` | Open a URI in the client |
@@ -207,6 +209,7 @@ installed.
 | `tests/clear-messages.sh` | A message names environment variables instead of plugin settings, or an API failure shows as a raw HTTP or parse error |
 | `tests/persistent-login.sh` | The login is not saved privately, a token leaks to argv or output, an expiring token is not refreshed (or is refreshed twice at once), or `logout` keeps the login |
 | `tests/playlists-user.sh` | `playlists` calls the closed featured endpoint, or shows an empty list instead of explaining a missing or rejected token |
+| `tests/playlist-songs.sh` | `playlist-tracks` calls the removed `/tracks` endpoint, lists a removed song, local file or episode, or gives no reason when Spotify refuses a playlist; or `play-uri` does not start the playlist at the chosen song |
 | `tests/launch-hidden.sh` | `launch` shows Spotify instead of starting it on a hidden workspace, starts it twice, or `show` does not bring its window forward |
 | `tests/open-uri.sh` | `open-uri` fails with a shell error, or does not open the URI in the client or start Spotify with it |
 | `tests/qml-logic.sh` | The bar tooltip drops the title, artist or album, lets a long or multi-line field stretch it, or cuts an emoji in half; the bar label is not "Artist – Title" on one line; a track change notifies while the setting is off, on the first status, or for the same track; or a shuffle or repeat click does not show the next mode at once |

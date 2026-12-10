@@ -17,10 +17,13 @@
 #   search <query>  Search tracks via Spotify Web API (needs credentials)
 #   search -        Same, reading the query from the first line of stdin
 #   playlists       List your own playlists via Spotify Web API (needs a user token)
+#   playlist-tracks <id>        The first songs of a playlist in your library
 #   artists         List main artists: the configured favourites resolved via
 #                   search, or your top artists when no favourites are set
 #   top-tracks <id> The artist's most popular tracks (cached per artist)
-#   play-uri <uri>  Play a context/track via Web API, else open it in the client
+#   play-uri <uri> [<track uri>]
+#                   Play a context/track via Web API, else open it in the client;
+#                   with a track, start the playlist or album at that song
 #   play-tracks <uri>...        Queue several tracks (Web API + user token)
 #   play-artist-top <id>        Play an artist's most popular tracks
 #   login           Log in to Spotify in the browser (PKCE) and keep the login,
@@ -768,6 +771,56 @@ except Exception:
 '
 }
 
+# The first songs of a playlist in your library. GET /playlists/{id}/items
+# replaced /playlists/{id}/tracks in February 2026. Spotify documents that it
+# lists the songs of your own playlists only, but it also answers for some
+# playlists you follow, so it decides and a refusal is explained. Removed
+# songs, local files and podcast episodes are left out: they cannot be played
+# from here.
+PLAYLIST_NOT_YOURS="Spotify does not share the songs of this playlist. It only promises them for your own playlists."
+sp_api_playlist_tracks() {
+  local id="${1:-}"
+  [[ -n "$id" ]] || { echo '{"tracks": [], "error": "missing playlist id"}'; return 0; }
+
+  local token rc=0
+  token=$(user_access_token) || rc=$?
+  case "$rc" in
+    0) ;;
+    3) jq -cn --arg e "$LOGIN_EXPIRED" '{tracks: [], error: $e, login: true}'; return 0 ;;
+    4) jq -cn --arg e "$LOGIN_UNREACHABLE" '{tracks: [], error: $e}'; return 0 ;;
+    *) jq -cn --arg e "$PLAYLISTS_NEED_TOKEN" '{tracks: [], error: $e, login: true}'; return 0 ;;
+  esac
+
+  SPOTIFY_BEARER="$token" SPOTIFY_NOT_YOURS="$PLAYLIST_NOT_YOURS" py_api "$id" <<'PY'
+import os, sys
+
+token = os.environ["SPOTIFY_BEARER"]
+url = "https://api.spotify.com/v1/playlists/%s/items?limit=20&additional_types=track" % (
+    urllib.parse.quote(sys.argv[1], safe=""))
+
+tracks, error = [], ""
+try:
+    for entry in api_get(url, token).get("items", []) or []:
+        t = (entry or {}).get("item")
+        if not t or entry.get("is_local") or t.get("type", "track") != "track" or not t.get("uri"):
+            continue
+        tracks.append({
+            "name": t.get("name", ""),
+            "uri": t["uri"],
+            "artist": (t.get("artists") or [{}])[0].get("name", ""),
+            "album": (t.get("album") or {}).get("name", ""),
+            "duration": t.get("duration_ms", 0),
+        })
+except Exception as e:
+    error = os.environ["SPOTIFY_NOT_YOURS"] if getattr(e, "code", None) in (403, 404) else api_error(e)
+
+out = {"tracks": tracks}
+if error:
+    out["error"] = error
+print(json.dumps(out))
+PY
+}
+
 # Resolve the configured favourite artists (SPOTIFY_ARTISTS) to real Spotify
 # artists via search, or fall back to your personal top artists when the list is
 # empty and a user-scoped token is available. Cached for ARTIST_CACHE_TTL.
@@ -1000,14 +1053,18 @@ notify_track() {
 
 # Play a Spotify context (artist/album/playlist) or a single track through the
 # Web API when a user-scoped token is available; otherwise open it in the client.
+# With a track after a playlist or album, playback starts at that song and then
+# goes on through the rest of the context.
 play_uri() {
-  local uri="${1:-}"
+  local uri="${1:-}" start="${2:-}"
   [[ -n "$uri" ]] || return 1
 
   local token
   if token=$(get_access_token) 2>/dev/null && [[ -n "$token" ]]; then
     local body code
-    if [[ "$uri" == spotify:track:* ]]; then
+    if [[ -n "$start" ]]; then
+      body=$(jq -cn --arg c "$uri" --arg t "$start" '{context_uri: $c, offset: {uri: $t}}')
+    elif [[ "$uri" == spotify:track:* ]]; then
       body="{\"uris\": [\"$uri\"]}"
     else
       body="{\"context_uri\": \"$uri\"}"
@@ -1018,7 +1075,9 @@ play_uri() {
     [[ "$code" == "204" || "$code" == "200" ]] && return 0
   fi
 
-  # Fallback: open it in the client (the user presses play).
+  # Fallback: open it in the client (the user presses play): the song itself
+  # when one was chosen.
+  [[ -n "$start" ]] && uri="$start"
   if is_running; then
     gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
       --method org.mpris.MediaPlayer2.Player.OpenUri "$uri" >/dev/null 2>&1 || true
@@ -1123,7 +1182,10 @@ case "$cmd" in
     sp_api_artists
     ;;
   play-uri)
-    play_uri "${1:-}"
+    play_uri "${1:-}" "${2:-}"
+    ;;
+  playlist-tracks)
+    sp_api_playlist_tracks "${1:-}"
     ;;
   play-tracks)
     play_tracks "$@"

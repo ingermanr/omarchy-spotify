@@ -120,6 +120,11 @@ Panel {
   property string expandedArtist: ""
   property string topTracksLoading: ""
   property string queuedArtistId: ""
+  // Songs of playlists, by playlist id, shown under the open one.
+  property var playlistTracks: ({})
+  property string expandedPlaylist: ""
+  property string playlistTracksLoading: ""
+  property string queuedPlaylistId: ""
   property string searchQuery: ""
 
   // ---------- Colours / fonts ----------
@@ -286,6 +291,10 @@ Panel {
     expandedArtist = ""
     topTracksLoading = ""
     queuedArtistId = ""
+    playlistTracks = ({})
+    expandedPlaylist = ""
+    playlistTracksLoading = ""
+    queuedPlaylistId = ""
     if (opened) { refreshPlaylists(); refreshArtists() }
   }
 
@@ -364,6 +373,52 @@ Panel {
     topTracks = m
     if (parsed && parsed.error && tracks.length === 0) errorText = parsed.error
     if (topTracksLoading === id) topTracksLoading = ""
+  }
+
+  // Play a song of a playlist: the playlist starts at that song and goes on.
+  function playInPlaylist(playlistUri, trackUri) {
+    if (!playlistUri || !trackUri || busy) return
+    run("play-uri", ["play-uri", playlistUri, trackUri])
+    root.close()
+  }
+
+  function togglePlaylist(playlist) {
+    if (!playlist || !playlist.id) return
+    if (expandedPlaylist === playlist.id) { expandedPlaylist = ""; return }
+    expandedPlaylist = playlist.id
+    if (!playlistTracks[playlist.id]) fetchPlaylistTracks(playlist.id)
+  }
+
+  function fetchPlaylistTracks(id) {
+    if (playlistTracksProc.running) { queuedPlaylistId = id; return }
+    playlistTracksLoading = id
+    playlistTracksProc.pendingId = id
+    playlistTracksProc.generation = credentialGeneration
+    playlistTracksProc.command = [root.cli, "playlist-tracks", id]
+    playlistTracksProc.environment = root.envVars
+    playlistTracksProc.running = true
+  }
+
+  function onPlaylistTracksDone() {
+    if (queuedPlaylistId !== "") {
+      var q = queuedPlaylistId
+      queuedPlaylistId = ""
+      fetchPlaylistTracks(q)
+    }
+  }
+
+  function applyPlaylistTracks(id, raw) {
+    var parsed = null
+    try { parsed = JSON.parse(String(raw).trim()) } catch (e) { parsed = null }
+    var tracks = (parsed && parsed.tracks) ? parsed.tracks : []
+    var m = Object.assign({}, playlistTracks)
+    // A failed load is not kept, so opening the playlist again retries it.
+    if (parsed && !parsed.error) m[id] = tracks
+    else delete m[id]
+    playlistTracks = m
+    if (parsed && parsed.error && tracks.length === 0) errorText = parsed.error
+    else if (!parsed) errorText = "Could not load the songs of this playlist."
+    if (playlistTracksLoading === id) playlistTracksLoading = ""
   }
 
   function finishAction(exitCode) {
@@ -548,6 +603,24 @@ Panel {
       Qt.callLater(function() {
         if (generation === root.credentialGeneration) root.applyTopTracks(id, topTracksOut.text)
         root.onTopTracksDone()
+      })
+    }
+  }
+
+  Process {
+    id: playlistTracksProc
+    property string pendingId: ""
+    property int generation: 0
+    environment: root.envVars
+    stdout: StdioCollector { id: playlistTracksOut; waitForEnd: true }
+    stderr: StdioCollector { id: playlistTracksErr; waitForEnd: true }
+    onExited: function(exitCode, exitStatus) {
+      var id = playlistTracksProc.pendingId
+      var generation = playlistTracksProc.generation
+      Qt.callLater(function() {
+        if (generation === root.credentialGeneration) root.applyPlaylistTracks(id, playlistTracksOut.text)
+        else if (root.playlistTracksLoading === id) root.playlistTracksLoading = ""
+        root.onPlaylistTracksDone()
       })
     }
   }
@@ -1266,38 +1339,119 @@ Panel {
 
               Repeater {
                 model: root.playlists.slice(0, root.maxPlaylists)
-                delegate: Row {
+                delegate: Column {
+                  id: playlistDelegate
                   required property var modelData
+                  readonly property string playlistId: modelData.id
+                  readonly property var expandedTracks: root.playlistTracks[playlistDelegate.playlistId] || []
+                  readonly property bool expanded: root.expandedPlaylist === playlistDelegate.playlistId
+                  readonly property bool loading: root.playlistTracksLoading === playlistDelegate.playlistId
+
                   width: parent.width
-                  spacing: Style.space(6)
+                  spacing: Style.space(4)
 
-                  Text {
-                    textFormat: Text.PlainText
-                    text: modelData.name
-                    color: root.foreground
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.bodySmall
-                    elide: Text.ElideRight
-                    width: parent.width - plOwner.width - plPlay.implicitWidth - parent.spacing * 2
+                  Row {
+                    width: parent.width
+                    spacing: Style.space(6)
+
+                    Text {
+                      textFormat: Text.PlainText
+                      text: modelData.name
+                      color: root.foreground
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.bodySmall
+                      elide: Text.ElideRight
+                      width: parent.width - plOwner.width - plSongs.implicitWidth - plPlay.implicitWidth - parent.spacing * 3
+
+                      MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.togglePlaylist(modelData)
+                      }
+                    }
+
+                    Text {
+                      id: plOwner
+                      textFormat: Text.PlainText
+                      text: modelData.owner
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      elide: Text.ElideRight
+                      width: parent.width * 0.22
+                    }
+
+                    ActionButton {
+                      id: plSongs
+                      text: playlistDelegate.expanded ? "Hide" : "Songs"
+                      fontSize: Style.font.caption
+                      padding: Style.space(2)
+                      onClicked: root.togglePlaylist(modelData)
+                    }
+
+                    ActionButton {
+                      id: plPlay
+                      text: "Play"
+                      fontSize: Style.font.caption
+                      padding: Style.space(2)
+                      onClicked: root.playUri(modelData.uri)
+                    }
                   }
 
-                  Text {
-                    id: plOwner
-                    textFormat: Text.PlainText
-                    text: modelData.owner
-                    color: root.dim
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.caption
-                    elide: Text.ElideRight
-                    width: parent.width * 0.28
-                  }
+                  // Expanded: the playlist's first songs
+                  Column {
+                    visible: playlistDelegate.expanded
+                    width: parent.width
+                    spacing: Style.space(2)
 
-                  ActionButton {
-                    id: plPlay
-                    text: "Play"
-                    fontSize: Style.font.caption
-                    padding: Style.space(2)
-                    onClicked: root.playUri(modelData.uri)
+                    Text {
+                      visible: playlistDelegate.loading
+                      text: "Loading songs…"
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      wrapMode: Text.WordWrap
+                      width: parent.width
+                    }
+
+                    Text {
+                      visible: !playlistDelegate.loading && playlistDelegate.expandedTracks.length === 0
+                      text: root.playlistTracks[playlistDelegate.playlistId]
+                        ? "This playlist has no songs." : "Could not load the songs of this playlist."
+                      color: root.dim
+                      font.family: root.fontFamily
+                      font.pixelSize: Style.font.caption
+                      wrapMode: Text.WordWrap
+                      width: parent.width
+                    }
+
+                    Repeater {
+                      model: playlistDelegate.expandedTracks
+                      delegate: Row {
+                        required property var modelData
+                        width: parent.width
+                        spacing: Style.space(6)
+
+                        Text {
+                          textFormat: Text.PlainText
+                          text: "▸ " + modelData.name + (modelData.artist ? " · " + modelData.artist : "")
+                          color: root.foreground
+                          font.family: root.fontFamily
+                          font.pixelSize: Style.font.caption
+                          elide: Text.ElideRight
+                          width: parent.width - ptPlay.implicitWidth - parent.spacing
+                        }
+
+                        ActionButton {
+                          id: ptPlay
+                          text: "Play"
+                          fontSize: Style.font.caption
+                          padding: Style.space(2)
+                          enabled: !root.busy
+                          onClicked: root.playInPlaylist(playlistDelegate.modelData.uri, modelData.uri)
+                        }
+                      }
+                    }
                   }
                 }
               }
