@@ -127,6 +127,10 @@ Panel {
   // Settings view: replaces the panel's content until Back or Esc.
   property bool settingsOpen: false
   property bool loggedIn: false
+  // A login or logout moves this on, so a status check started before it
+  // cannot report the old state; a check asked for while one runs is queued.
+  property int loginStatusGeneration: 0
+  property bool loginStatusQueued: false
   property bool hotkeyCopied: false
   readonly property string hotkeyKeys: "SUPER + ALT + M"
   readonly property string hotkeyLine: Settings.hotkeyLine(hotkeyKeys, ipcTarget)
@@ -553,6 +557,7 @@ Panel {
         try { parsed = JSON.parse(String(loginOut.text).trim()) } catch (e) { parsed = null }
         if (parsed && parsed.ok) {
           root.resetApiState()
+          root.loginStatusGeneration++
           root.refreshLoginStatus()
         } else {
           root.playlistsError = (parsed && parsed.error) ? String(parsed.error) : "Spotify login failed."
@@ -590,13 +595,15 @@ Panel {
   }
 
   function refreshLoginStatus() {
-    if (loginStatusProc.running) return
+    if (loginStatusProc.running) { loginStatusQueued = true; return }
+    loginStatusProc.generation = loginStatusGeneration
     loginStatusProc.command = [root.cli, "login-status"]
     loginStatusProc.running = true
   }
 
   function logOut() {
     if (logoutProc.running) return
+    loginStatusGeneration++
     logoutProc.command = [root.cli, "logout"]
     logoutProc.running = true
   }
@@ -609,12 +616,20 @@ Panel {
 
   Process {
     id: loginStatusProc
+    property int generation: 0
     stdout: StdioCollector { id: loginStatusOut; waitForEnd: true }
     onExited: function(exitCode, exitStatus) {
+      var generation = loginStatusProc.generation
       Qt.callLater(function() {
-        var parsed = null
-        try { parsed = JSON.parse(String(loginStatusOut.text).trim()) } catch (e) { parsed = null }
-        root.loggedIn = !!(parsed && parsed.logged_in === true)
+        if (generation === root.loginStatusGeneration) {
+          var parsed = null
+          try { parsed = JSON.parse(String(loginStatusOut.text).trim()) } catch (e) { parsed = null }
+          root.loggedIn = !!(parsed && parsed.logged_in === true)
+        }
+        if (root.loginStatusQueued) {
+          root.loginStatusQueued = false
+          root.refreshLoginStatus()
+        }
       })
     }
   }
@@ -623,6 +638,7 @@ Panel {
     id: logoutProc
     onExited: function(exitCode, exitStatus) {
       Qt.callLater(function() {
+        root.loginStatusGeneration++
         root.loggedIn = false
         root.resetApiState()
         root.refreshLoginStatus()
