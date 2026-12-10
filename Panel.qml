@@ -386,7 +386,13 @@ Panel {
     if (!playlist || !playlist.id) return
     if (expandedPlaylist === playlist.id) { expandedPlaylist = ""; return }
     expandedPlaylist = playlist.id
-    if (!playlistTracks[playlist.id]) fetchPlaylistTracks(playlist.id)
+    // A load already running or waiting for this playlist is not asked twice.
+    if (!playlistTracks[playlist.id] && !isPlaylistLoading(playlist.id)) fetchPlaylistTracks(playlist.id)
+  }
+
+  // Loading covers a fetch that waits for another one to finish.
+  function isPlaylistLoading(id) {
+    return playlistTracksLoading === id || queuedPlaylistId === id
   }
 
   function fetchPlaylistTracks(id) {
@@ -1345,7 +1351,7 @@ Panel {
                   readonly property string playlistId: modelData.id
                   readonly property var expandedTracks: root.playlistTracks[playlistDelegate.playlistId] || []
                   readonly property bool expanded: root.expandedPlaylist === playlistDelegate.playlistId
-                  readonly property bool loading: root.playlistTracksLoading === playlistDelegate.playlistId
+                  readonly property bool loading: root.isPlaylistLoading(playlistDelegate.playlistId)
 
                   width: parent.width
                   spacing: Style.space(4)
