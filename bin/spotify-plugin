@@ -917,6 +917,27 @@ open_uri() {
   fi
 }
 
+# Notify the current track: the title as the headline, "artist · album" as the
+# body. Notification bodies may be read as markup, so the body is escaped;
+# `--` keeps a title that looks like an option from being read as one.
+notify_track() {
+  local json title artist album body
+  json=$(dbus_get_metadata 2>/dev/null) || return 0
+  title=$(jq -r '.title // ""' <<<"$json" 2>/dev/null) || return 0
+  [[ -n "$title" ]] || return 0
+  artist=$(jq -r '.artist // ""' <<<"$json")
+  album=$(jq -r '.album // ""' <<<"$json")
+  body="$artist"
+  [[ -n "$album" ]] && body="${body:+$body · }$album"
+  # Quoted replacements: bash 5.2 reads a bare & there as the matched text.
+  body=${body//&/"&amp;"}
+  body=${body//</"&lt;"}
+  body=${body//>/"&gt;"}
+  notify-send -a Spotify -u low -e -t 4000 \
+    -h string:x-canonical-private-synchronous:spotify-track \
+    -- "$title" "$body" >/dev/null 2>&1 || true
+}
+
 # Play a Spotify context (artist/album/playlist) or a single track through the
 # Web API when a user-scoped token is available; otherwise open it in the client.
 play_uri() {
@@ -1058,6 +1079,9 @@ case "$cmd" in
     ;;
   open-uri)
     open_uri "${1:-}"
+    ;;
+  notify-track)
+    notify_track
     ;;
   *)
     echo '{"error": "unknown command"}' >&2

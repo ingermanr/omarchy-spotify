@@ -6,6 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Tooltip.js" as Tooltip
+import "TrackChange.js" as TrackChange
 
 // Spotify bar widget + popup panel. Playback control goes through the official
 // Spotify client via Mpris/D-Bus (no account needed). Track search and
@@ -69,6 +70,8 @@ Panel {
   readonly property string clientSecret: setting("spotifyClientSecret", "")
   readonly property string accessToken: setting("spotifyAccessToken", "")
   readonly property string favoriteArtists: setting("favoriteArtists", "")
+  readonly property bool notifyOnTrackChange: setting("notifyOnTrackChange", false) === true
+  property string lastTrackKey: ""
 
   // Process.environment is a QVariantHash (map), not a list of "KEY=VALUE".
   readonly property var envVars: ({
@@ -141,6 +144,11 @@ Panel {
     var parsed = null
     try { parsed = JSON.parse(String(raw).trim()) } catch (e) { parsed = null }
     status = parsed && typeof parsed === "object" ? parsed : { running: false }
+    var trackKey = TrackChange.key(status)
+    if (TrackChange.shouldNotify(notifyOnTrackChange, statusLoaded, lastTrackKey, trackKey)
+        && !notifyProc.running)
+      notifyProc.running = true
+    lastTrackKey = trackKey
     statusStampMs = Date.now()
     nowMs = statusStampMs
     statusLoaded = true
@@ -347,6 +355,12 @@ Panel {
         Qt.callLater(root.refresh)
       }
     }
+  }
+
+  // The helper reads the track itself, so no track text goes through argv here.
+  Process {
+    id: notifyProc
+    command: [root.cli, "notify-track"]
   }
 
   Process {

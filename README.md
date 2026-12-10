@@ -34,6 +34,7 @@ and need a one-time [Spotify setup](#set-up-search-artists-and-playlists).
 | Left click opens the panel (and starts Spotify in the background if it is not running); right click plays/pauses; mouse wheel changes the volume | ✓ | ✓ |
 | Current track with title, artist, album and album art; previous, play/pause, next | ✓ | ✓ |
 | Progress bar with elapsed and total time | ✓ | ✓ |
+| Optional notification when the song changes (off by default) | ✓ | ✓ |
 | Track search (Enter searches, Esc clears) | | ✓ |
 | *Main artists*, each with its best-known songs | | ✓ |
 | Your own playlists, played with one click | | ✓ |
@@ -110,6 +111,7 @@ Change them with `omarchy bar set io.github.ingermanr.spotify <key> <value>`.
 | Key | Default | Description |
 | --- | --- | --- |
 | `refreshIntervalSec` | `5` | Status polling interval in seconds (2–300). |
+| `notifyOnTrackChange` | `false` | Show a desktop notification with the title, artist and album when a new song starts. It can arrive up to one polling interval late. |
 | `favoriteArtists` | empty | Comma-separated artists for the *Main artists* list. Empty uses your personal top artists when you are logged in. |
 | `spotifyClientId` | empty | Spotify app Client ID, needed to log in. |
 | `spotifyClientSecret` | empty | Optional. Spotify app Client Secret, for search without logging in. Stored in plain text. |
@@ -153,6 +155,7 @@ self-contained. You can also call it from a shell:
 | `volume <delta>` | Change the volume by `delta` points (-100 to 100), kept within 0–100% |
 | `launch` | Start Spotify in the background (a hidden Hyprland workspace) if it is not running |
 | `show` | Bring the Spotify window to the current workspace and focus it, or start Spotify if it is not running |
+| `notify-track` | Show a desktop notification for the current track |
 | `search <query>` | Search tracks (`search -` reads the query from stdin) |
 | `playlists` | Your own playlists (needs the login or an access token) |
 | `artists` | Main artists (favourites or top artists) |
@@ -180,8 +183,9 @@ for t in tests/*.sh; do [[ "$t" == */lib.sh ]] || "$t"; done
 ```
 
 The tests run the helper against `curl` and `python3` shims and a fake HTTPS
-handler, so they make no network requests. `tests/tooltip.sh` checks the bar
-tooltip with Qt's `qmltestrunner`, and skips when it is not installed.
+handler, so they make no network requests. `tests/qml-logic.sh` checks the
+panel's JavaScript logic with Qt's `qmltestrunner`, and skips when it is not
+installed.
 
 | Test | Fails when |
 | --- | --- |
@@ -199,7 +203,8 @@ tooltip with Qt's `qmltestrunner`, and skips when it is not installed.
 | `tests/playlists-user.sh` | `playlists` calls the closed featured endpoint, or shows an empty list instead of explaining a missing or rejected token |
 | `tests/launch-hidden.sh` | `launch` shows Spotify instead of starting it on a hidden workspace, starts it twice, or `show` does not bring its window forward |
 | `tests/open-uri.sh` | `open-uri` fails with a shell error, or does not open the URI in the client or start Spotify with it |
-| `tests/tooltip.sh` | The bar tooltip drops the title, artist or album, or lets a long or multi-line field stretch it |
+| `tests/qml-logic.sh` | The bar tooltip drops the title, artist or album, lets a long or multi-line field stretch it, or cuts an emoji in half; or a track change notifies while the setting is off, on the first status, or for the same track |
+| `tests/notify-track.sh` | `notify-track` leaves the body's markup unescaped, lets a title act as a `notify-send` option, or notifies with no track |
 
 ## Changelog
 
