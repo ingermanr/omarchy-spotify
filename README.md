@@ -221,17 +221,33 @@ installed.
 | `tests/playlist-songs.sh` | `playlist-tracks` calls the removed `/tracks` endpoint, lists a removed song, local file or episode, or gives no reason when Spotify refuses a playlist; or `play-uri` does not start the playlist at the chosen song |
 | `tests/login-status.sh` | `login-status` reads a missing or broken login as saved, or shows a token |
 | `tests/launch-hidden.sh` | `launch` shows Spotify instead of starting it on a hidden workspace, starts it twice, or `show` does not bring its window forward |
-| `tests/open-uri.sh` | `open-uri` fails with a shell error, or does not open the URI in the client or start Spotify with it |
-| `tests/qml-logic.sh` | The bar tooltip drops the title, artist or album, lets a long or multi-line field stretch it, or cuts an emoji in half; the bar label is not "Artist – Title" on one line; a track change notifies while the setting is off, on the first status, or for the same track; a shuffle or repeat click does not show the next mode at once; or a settings change drops another setting, lets the refresh interval leave 2–300 s, or leaves blanks in the main artists |
+| `tests/open-uri.sh` | `open-uri` fails with a shell error, or does not open the URI in the client or start Spotify with it; or `play-uri` without a usable login opens the whole playlist instead of the chosen song |
+| `tests/qml-logic.sh` | The bar tooltip drops the title, artist or album, lets a long or multi-line field stretch it, or cuts an emoji in half; the bar label is not "Artist – Title" on one line; a track change notifies while the setting is off, on the first status, or for the same track; a shuffle or repeat click does not show the next mode at once; a settings change drops another setting, lets the refresh interval leave 2–300 s, or leaves blanks in the main artists; a setting the shell could not store, or a failed copy, goes unreported or one hides the other; a playlist waiting for another load is not shown as loading, or a failed load is kept; or a login-status answer from before a login or logout is used, or a check asked for during another one is lost or run twice |
 | `tests/search-groups.sh` | `search` makes more than one call, returns more than 5 per group, or passes a null entry or a URI that is not a plain Spotify ID of its type |
 | `tests/notify-track.sh` | `notify-track` leaves the body's markup unescaped, lets a title act as a `notify-send` option, or notifies with no track |
 
 ## Changelog
 
-### Unreleased
+### 1.3.0
 
 - Progress bar with elapsed and total time in the panel.
 - `doctor` command that explains what is missing and how to fix it.
+- Spotify starts in the background when the plugin activates; *Open Spotify*
+  brings its window forward.
+- Shuffle and repeat buttons that show Spotify's current setting.
+- The panel keeps a fixed height and scrolls; *Main artists* shows up to 10
+  and *Playlists* up to 5.
+- Search finds songs, artists and playlists, shown in groups; ✕, an empty
+  query or Esc clears it.
+- Play a playlist from its row, or open its songs and play one: the playlist
+  goes on from that song.
+- The bar tooltip shows title, artist and album on separate lines.
+- Optional: the song beside the bar icon, and a desktop notification when the
+  song changes.
+- Settings inside the panel: optional features, refresh interval, main
+  artists, the Spotify login, keyboard shortcuts and a hotkey line to copy.
+  It says when a setting could not be stored.
+- Fixed: opening a Spotify link failed with a shell error.
 
 ### 1.2.0
 
