@@ -59,3 +59,9 @@ function persist(shell, moduleName, entry) {
   }
   return ""
 }
+
+// The settings view's error line: a failed save and a failed copy are kept
+// apart, so clearing one does not hide the other.
+function errorText(saveError, copyError) {
+  return [saveError, copyError].filter(function(m) { return m !== "" }).join("\n")
+}

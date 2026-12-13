@@ -9,6 +9,7 @@ import "Tooltip.js" as Tooltip
 import "TrackChange.js" as TrackChange
 import "PlaybackModes.js" as PlaybackModes
 import "PlaylistSongs.js" as PlaylistSongs
+import "LoginStatus.js" as LoginStatus
 import "Settings.js" as Settings
 
 // Spotify bar widget + popup panel. Playback control goes through the official
@@ -133,8 +134,11 @@ Panel {
   property int loginStatusGeneration: 0
   property bool loginStatusQueued: false
   property bool hotkeyCopied: false
-  // A problem met in the settings view, shown there (the main error line is hidden).
-  property string settingsError: ""
+  // Problems met in the settings view, shown there (the main error line is
+  // hidden). A failed save and a failed copy are kept apart.
+  property string saveError: ""
+  property string copyError: ""
+  readonly property string settingsError: Settings.errorText(saveError, copyError)
   readonly property string hotkeyKeys: "SUPER + ALT + M"
   readonly property string hotkeyLine: Settings.hotkeyLine(hotkeyKeys, ipcTarget)
 
@@ -564,7 +568,8 @@ Panel {
 
   function openSettings() {
     artistsField.text = root.favoriteArtists
-    settingsError = ""
+    saveError = ""
+    copyError = ""
     settingsOpen = true
     panelFlick.contentY = 0
     refreshLoginStatus()
@@ -572,7 +577,8 @@ Panel {
 
   function closeSettings() {
     settingsOpen = false
-    settingsError = ""
+    saveError = ""
+    copyError = ""
     panelFlick.contentY = 0
   }
 
@@ -582,7 +588,7 @@ Panel {
   function saveSettings(values) {
     var entry = Settings.withValues(root.moduleName, root.settings, values)
     root.settings = entry
-    root.settingsError = Settings.persist(root.bar ? root.bar.shell : null, root.moduleName, entry)
+    root.saveError = Settings.persist(root.bar ? root.bar.shell : null, root.moduleName, entry)
   }
 
   function saveArtists(text) {
@@ -592,7 +598,9 @@ Panel {
   }
 
   function refreshLoginStatus() {
-    if (loginStatusProc.running) { loginStatusQueued = true; return }
+    var r = LoginStatus.request({ running: loginStatusProc.running, queued: loginStatusQueued })
+    loginStatusQueued = r.queued
+    if (!r.start) return
     loginStatusProc.generation = loginStatusGeneration
     loginStatusProc.command = [root.cli, "login-status"]
     loginStatusProc.running = true
@@ -607,7 +615,7 @@ Panel {
 
   function copyHotkey() {
     if (copyProc.running) return
-    settingsError = ""
+    copyError = ""
     copyProc.command = ["wl-copy", "--", root.hotkeyLine]
     copyProc.running = true
   }
@@ -619,15 +627,11 @@ Panel {
     onExited: function(exitCode, exitStatus) {
       var generation = loginStatusProc.generation
       Qt.callLater(function() {
-        if (generation === root.loginStatusGeneration) {
-          var parsed = null
-          try { parsed = JSON.parse(String(loginStatusOut.text).trim()) } catch (e) { parsed = null }
-          root.loggedIn = !!(parsed && parsed.logged_in === true)
-        }
-        if (root.loginStatusQueued) {
-          root.loginStatusQueued = false
-          root.refreshLoginStatus()
-        }
+        var loggedIn = LoginStatus.answer(generation, root.loginStatusGeneration, loginStatusOut.text)
+        if (loggedIn !== null) root.loggedIn = loggedIn
+        var next = LoginStatus.finished({ running: false, queued: root.loginStatusQueued })
+        root.loginStatusQueued = next.queued
+        if (next.rerun) root.refreshLoginStatus()
       })
     }
   }
@@ -648,7 +652,7 @@ Panel {
     id: copyProc
     onExited: function(exitCode, exitStatus) {
       if (exitCode === 0) { root.hotkeyCopied = true; hotkeyCopiedTimer.restart() }
-      else root.settingsError = "Could not copy the line: wl-copy failed."
+      else root.copyError = "Could not copy the line: wl-copy failed."
     }
   }
 

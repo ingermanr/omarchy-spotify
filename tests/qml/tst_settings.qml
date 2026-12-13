@@ -74,4 +74,11 @@ TestCase {
     var shell = { updateEntryInline: function() { throw new Error("disk full") } }
     compare(Settings.persist(shell, "m", { id: "m" }), "Could not save the setting: disk full")
   }
+
+  function test_save_and_copy_errors_are_shown_together() {
+    compare(Settings.errorText("Not saved.", "Copy failed."), "Not saved.\nCopy failed.")
+    compare(Settings.errorText("Not saved.", ""), "Not saved.")
+    compare(Settings.errorText("", "Copy failed."), "Copy failed.")
+    compare(Settings.errorText("", ""), "")
+  }
 }
