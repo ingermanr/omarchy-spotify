@@ -60,4 +60,15 @@ fake_env running
 run "$HELPER" open-uri ""
 expect "empty URI: nothing opened" "$(cat "$OPEN_LOG")" ""
 
-finish "open-uri opens the URI in the client or starts Spotify with it"
+# play-uri without a usable token opens the chosen song of a playlist in the
+# client, not the whole playlist.
+fake_env running
+run "$HELPER" play-uri spotify:playlist:p spotify:track:pt
+expect "play-uri fallback: no shell error" "$(cat "$OUT_LOG")" ""
+expect "play-uri fallback: the chosen song opened" "$(cat "$OPEN_LOG")" "spotify:track:pt"
+
+fake_env running
+run "$HELPER" play-uri spotify:playlist:p
+expect "play-uri fallback: the playlist opened" "$(cat "$OPEN_LOG")" "spotify:playlist:p"
+
+finish "open-uri opens the URI in the client or starts Spotify with it, and play-uri falls back to it"

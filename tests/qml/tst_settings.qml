@@ -53,4 +53,25 @@ TestCase {
       verify(Settings.shortcuts[i].action !== "")
     }
   }
+
+  function test_saved_through_the_shell() {
+    var saved = []
+    var shell = { updateEntryInline: function(name, entry) { saved.push([name, entry]) } }
+    var entry = { id: "m", showTrackOnBar: true }
+    compare(Settings.persist(shell, "m", entry), "")
+    compare(saved.length, 1)
+    compare(saved[0][0], "m")
+    compare(saved[0][1].showTrackOnBar, true)
+  }
+
+  function test_a_shell_that_cannot_save_is_reported() {
+    var notSaved = "Not saved: this shell cannot store plugin settings. The change lasts until the shell restarts."
+    compare(Settings.persist(null, "m", { id: "m" }), notSaved)
+    compare(Settings.persist({}, "m", { id: "m" }), notSaved)
+  }
+
+  function test_a_failed_save_is_reported() {
+    var shell = { updateEntryInline: function() { throw new Error("disk full") } }
+    compare(Settings.persist(shell, "m", { id: "m" }), "Could not save the setting: disk full")
+  }
 }

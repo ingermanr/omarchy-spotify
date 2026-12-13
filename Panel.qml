@@ -8,6 +8,7 @@ import qs.Ui
 import "Tooltip.js" as Tooltip
 import "TrackChange.js" as TrackChange
 import "PlaybackModes.js" as PlaybackModes
+import "PlaylistSongs.js" as PlaylistSongs
 import "Settings.js" as Settings
 
 // Spotify bar widget + popup panel. Playback control goes through the official
@@ -132,6 +133,8 @@ Panel {
   property int loginStatusGeneration: 0
   property bool loginStatusQueued: false
   property bool hotkeyCopied: false
+  // A problem met in the settings view, shown there (the main error line is hidden).
+  property string settingsError: ""
   readonly property string hotkeyKeys: "SUPER + ALT + M"
   readonly property string hotkeyLine: Settings.hotkeyLine(hotkeyKeys, ipcTarget)
 
@@ -400,7 +403,7 @@ Panel {
 
   // Loading covers a fetch that waits for another one to finish.
   function isPlaylistLoading(id) {
-    return playlistTracksLoading === id || queuedPlaylistId === id
+    return PlaylistSongs.isLoading(playlistTracksLoading, queuedPlaylistId, id)
   }
 
   function fetchPlaylistTracks(id) {
@@ -422,16 +425,9 @@ Panel {
   }
 
   function applyPlaylistTracks(id, raw) {
-    var parsed = null
-    try { parsed = JSON.parse(String(raw).trim()) } catch (e) { parsed = null }
-    var tracks = (parsed && parsed.tracks) ? parsed.tracks : []
-    var m = Object.assign({}, playlistTracks)
-    // A failed load is not kept, so opening the playlist again retries it.
-    if (parsed && !parsed.error) m[id] = tracks
-    else delete m[id]
-    playlistTracks = m
-    if (parsed && parsed.error && tracks.length === 0) errorText = parsed.error
-    else if (!parsed) errorText = "Could not load the songs of this playlist."
+    var result = PlaylistSongs.applied(playlistTracks, id, raw)
+    playlistTracks = result.songs
+    if (result.error !== "") errorText = result.error
     if (playlistTracksLoading === id) playlistTracksLoading = ""
   }
 
@@ -568,6 +564,7 @@ Panel {
 
   function openSettings() {
     artistsField.text = root.favoriteArtists
+    settingsError = ""
     settingsOpen = true
     panelFlick.contentY = 0
     refreshLoginStatus()
@@ -575,6 +572,7 @@ Panel {
 
   function closeSettings() {
     settingsOpen = false
+    settingsError = ""
     panelFlick.contentY = 0
   }
 
@@ -584,8 +582,7 @@ Panel {
   function saveSettings(values) {
     var entry = Settings.withValues(root.moduleName, root.settings, values)
     root.settings = entry
-    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
-      root.bar.shell.updateEntryInline(root.moduleName, entry)
+    root.settingsError = Settings.persist(root.bar ? root.bar.shell : null, root.moduleName, entry)
   }
 
   function saveArtists(text) {
@@ -610,6 +607,7 @@ Panel {
 
   function copyHotkey() {
     if (copyProc.running) return
+    settingsError = ""
     copyProc.command = ["wl-copy", "--", root.hotkeyLine]
     copyProc.running = true
   }
@@ -650,7 +648,7 @@ Panel {
     id: copyProc
     onExited: function(exitCode, exitStatus) {
       if (exitCode === 0) { root.hotkeyCopied = true; hotkeyCopiedTimer.restart() }
-      else root.errorText = "Could not copy the line: wl-copy failed."
+      else root.settingsError = "Could not copy the line: wl-copy failed."
     }
   }
 
@@ -1630,6 +1628,17 @@ Panel {
               font.pixelSize: Style.font.title
               font.bold: true
             }
+          }
+
+          Text {
+            visible: root.settingsError !== ""
+            width: parent.width
+            textFormat: Text.PlainText
+            wrapMode: Text.WordWrap
+            text: root.settingsError
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
           }
 
           // Optional features

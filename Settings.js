@@ -46,3 +46,16 @@ var shortcuts = [
   { keys: "Tab / Shift+Tab", action: "Move to the next or previous bar panel", where: "panel" },
   { keys: "Media keys", action: "Play, pause, next and previous (Omarchy)", where: "system" }
 ]
+
+// Store the entry through the shell. Returns "" when it was handed over, or a
+// message saying why the change was not stored.
+function persist(shell, moduleName, entry) {
+  if (!shell || typeof shell.updateEntryInline !== "function")
+    return "Not saved: this shell cannot store plugin settings. The change lasts until the shell restarts."
+  try {
+    shell.updateEntryInline(moduleName, entry)
+  } catch (e) {
+    return "Could not save the setting: " + (e && e.message ? e.message : String(e))
+  }
+  return ""
+}
