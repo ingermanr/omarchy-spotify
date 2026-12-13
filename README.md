@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <img src="preview.png" alt="Spotify panel open from the Omarchy bar, showing the current track, playback controls, track search, main artists and playlists" width="349">
+  <img src="preview.png" alt="Spotify panel open from the Omarchy bar, showing the current track with its progress, playback, shuffle and repeat controls, track search and main artists" width="353">
   <br>
   <sub>The panel right after install: playback already works; search, artists and playlists wait for the Spotify setup.</sub>
 </p>
