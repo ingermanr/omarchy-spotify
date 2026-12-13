@@ -8,21 +8,30 @@
 #
 # Commands:
 #   status          JSON with running/playing/title/artist/album/art (i.scdn.co only)
+#                   position_ms/length_ms for the progress bar, shuffle and loop
 #   play-pause | next | previous | play | pause   D-Bus action
 #   volume <delta>  Nudge the volume by delta points (-100..100), clamped to 0..100%
+#   shuffle         Turn shuffle on or off
+#   repeat          Cycle repeat: off -> playlist -> track -> off
 #   launch          Start Spotify if not running
 #   search <query>  Search tracks via Spotify Web API (needs credentials)
 #   search -        Same, reading the query from the first line of stdin
 #   playlists       List your own playlists via Spotify Web API (needs a user token)
+#   playlist-tracks <id>        The first songs of a playlist in your library
 #   artists         List main artists: the configured favourites resolved via
 #                   search, or your top artists when no favourites are set
 #   top-tracks <id> The artist's most popular tracks (cached per artist)
-#   play-uri <uri>  Play a context/track via Web API, else open it in the client
+#   play-uri <uri> [<track uri>]
+#                   Play a context/track via Web API, else open it in the client;
+#                   with a track, start the playlist or album at that song
 #   play-tracks <uri>...        Queue several tracks (Web API + user token)
 #   play-artist-top <id>        Play an artist's most popular tracks
 #   login           Log in to Spotify in the browser (PKCE) and keep the login,
 #                   refreshing its token when needed (needs SPOTIFY_CLIENT_ID)
 #   logout          Forget the saved login
+#   login-status    Whether a login is saved (never shows a token)
+#   doctor          Explain what works and what is missing, with the fix for
+#                   each problem; exit 1 when something is broken
 #
 # Credentials (set via env or omarchy plugin settings), in order of use:
 #   SPOTIFY_ACCESS_TOKEN   — bearer token used directly
@@ -63,10 +72,97 @@ is_running() {
     grep -q "true"
 }
 
+# Started counts a Spotify that is still loading and has no MPRIS name yet,
+# so a second click never starts a second client.
+spotify_started() {
+  is_running || pgrep -x spotify >/dev/null 2>&1
+}
+
+# ---------------------------------------------------------------------------
+# Hyprland window handling
+# ---------------------------------------------------------------------------
+in_hyprland() {
+  [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && command -v hyprctl >/dev/null 2>&1
+}
+
+# hypr_dispatch <lua expression> <classic dispatcher args...>
+# Hyprland 0.57+ reads Lua expressions; older releases only classic dispatchers.
+hypr_dispatch() {
+  local lua="$1"
+  shift
+  [[ "$(hyprctl dispatch "$lua" 2>/dev/null)" == "ok" ]] && return 0
+  [[ "$(hyprctl dispatch "$@" 2>/dev/null)" == "ok" ]]
+}
+
+# Start Spotify on a hidden special workspace; `show` brings it forward.
+# Spotify asks for focus once loaded, and with misc:focus_on_activate Hyprland
+# would reveal the special workspace, so that request is ignored. The rule
+# replaces Omarchy's global suppress_event, hence "maximize" is kept.
+launch_hidden() {
+  spotify_started && return 0
+  if in_hyprland && hypr_dispatch \
+    'hl.dsp.exec_cmd("spotify", { workspace = "special:spotify silent", suppress_event = "activate activatefocus maximize" })' \
+    exec "[workspace special:spotify silent; suppressevent activate activatefocus maximize] spotify"; then
+    return 0
+  fi
+  nohup spotify >/dev/null 2>&1 &
+}
+
+# Bring the Spotify window to the active workspace and focus it, or start
+# Spotify visibly when it is not started.
+show_spotify() {
+  if ! spotify_started; then
+    nohup spotify >/dev/null 2>&1 &
+    return 0
+  fi
+  in_hyprland || return 0
+  local addr ws
+  addr=$(hyprctl clients -j 2>/dev/null |
+    jq -r 'first(.[] | select((.class // "" | ascii_downcase) == "spotify") | .address) // empty' 2>/dev/null) || addr=""
+  ws=$(hyprctl activeworkspace -j 2>/dev/null | jq -r '.id // empty' 2>/dev/null) || ws=""
+  [[ "$addr" =~ ^0x[0-9a-fA-F]+$ && "$ws" =~ ^-?[0-9]+$ ]] || return 0
+  hypr_dispatch "hl.dsp.window.move({ workspace = \"$ws\", follow = true, window = \"address:$addr\" })" \
+    movetoworkspace "$ws,address:$addr" || true
+  hypr_dispatch "hl.dsp.focus({ window = \"address:$addr\" })" \
+    focuswindow "address:$addr" || true
+}
+
 dbus_call_action() {
   local action="$1"
   gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
     --method "$DBUS_IFACE.$action" >/dev/null 2>&1 || true
+}
+
+dbus_get_property() {
+  gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
+    --method org.freedesktop.DBus.Properties.Get "$DBUS_IFACE" "$1" 2>/dev/null
+}
+
+dbus_set_property() {
+  gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
+    --method org.freedesktop.DBus.Properties.Set "$DBUS_IFACE" "$1" "$2" >/dev/null 2>&1 || true
+}
+
+# Flip MPRIS Shuffle. Quietly does nothing when Spotify is not running.
+dbus_toggle_shuffle() {
+  local current
+  current=$(dbus_get_property Shuffle) || return 0
+  case "$current" in
+    *true*) dbus_set_property Shuffle "<false>" ;;
+    *false*) dbus_set_property Shuffle "<true>" ;;
+  esac
+}
+
+# Cycle MPRIS LoopStatus: None -> Playlist -> Track -> None. An unknown value
+# is left alone.
+dbus_cycle_repeat() {
+  local current
+  current=$(dbus_get_property LoopStatus) || return 0
+  case "$current" in
+    *"'None'"*) dbus_set_property LoopStatus "<'Playlist'>" ;;
+    *"'Playlist'"*) dbus_set_property LoopStatus "<'Track'>" ;;
+    *"'Track'"*) dbus_set_property LoopStatus "<'None'>" ;;
+  esac
 }
 
 # dbus_nudge_volume <delta>: add delta percentage points to the MPRIS volume.
@@ -93,7 +189,7 @@ print(round(v, 4))
     --method org.freedesktop.DBus.Properties.Set "$DBUS_IFACE" Volume "<$next>" >/dev/null 2>&1 || true
 }
 
-# Returns JSON: {running, playing, title, artist, album, art}
+# Returns JSON: {running, playing, title, artist, album, art, position_ms, length_ms}
 dbus_get_metadata() {
   python3 - <<'PY'
 import subprocess, json, re, sys
@@ -141,13 +237,28 @@ if not art.startswith("https://i.scdn.co/"):
     art = ""
 playing = "Playing" in status
 
+def micros_to_ms(m):
+    # MPRIS times are microseconds; anything missing or negative is 0.
+    return int(m.group(1)) // 1000 if m and int(m.group(1)) > 0 else 0
+
+length_ms = micros_to_ms(re.search(r"'mpris:length': <u?int64 (-?\d+)>", metadata))
+position_ms = micros_to_ms(re.search(r"<int64 (-?\d+)>", gdbus_get("Position")))
+
+shuffle = "true" in gdbus_get("Shuffle")
+loop_match = re.search(r"<'(None|Playlist|Track)'>", gdbus_get("LoopStatus"))
+loop = loop_match.group(1) if loop_match else "None"
+
 print(json.dumps({
     "running": True,
     "playing": playing,
     "title": title,
     "artist": artist,
     "album": album,
-    "art": art
+    "art": art,
+    "position_ms": position_ms,
+    "length_ms": length_ms,
+    "shuffle": shuffle,
+    "loop": loop
 }))
 PY
 }
@@ -351,26 +462,46 @@ sp_api_search() {
   local encoded payload
   encoded=$(printf '%s' "$query" | jq -sRr @uri)
   if ! payload=$(curl_bearer "$token" \
-    "https://api.spotify.com/v1/search?q=$encoded&type=track&limit=10" -fsS -m 10 2>/dev/null); then
-    echo '{"tracks": [], "error": "Spotify did not answer the search. Check your connection, or your credentials may have been rejected."}'
+    "https://api.spotify.com/v1/search?q=$encoded&type=track%2Cartist%2Cplaylist&limit=5" -fsS -m 10 2>/dev/null); then
+    echo '{"tracks": [], "artists": [], "playlists": [], "error": "Spotify did not answer the search. Check your connection, or your credentials may have been rejected."}'
     return 0
   fi
   printf '%s' "$payload" | python3 -c '
-import json, sys
+import json, re, sys
+
+def items(data, kind, uri_type):
+    # Spotify leaves some entries null; a URI must be a plain ID of the
+    # expected type, since play-uri puts it in a JSON request body.
+    out = []
+    for item in ((data.get(kind) or {}).get("items") or []):
+        if not isinstance(item, dict):
+            continue
+        uri = str(item.get("uri") or "")
+        if re.fullmatch(r"spotify:%s:[A-Za-z0-9]+" % uri_type, uri):
+            out.append(item)
+    return out
+
 try:
     data = json.loads(sys.stdin.read())
-    tracks = []
-    for t in data.get("tracks", {}).get("items", []):
-        tracks.append({
-            "name": t.get("name", ""),
-            "artist": ", ".join(a.get("name","") for a in t.get("artists", [])),
-            "album": t.get("album", {}).get("name", ""),
-            "uri": t.get("uri", ""),
-            "id": t.get("id", "")
-        })
-    print(json.dumps({"tracks": tracks}))
+    tracks = [{
+        "name": t.get("name", ""),
+        "artist": ", ".join(a.get("name", "") for a in t.get("artists") or [] if isinstance(a, dict)),
+        "album": (t.get("album") or {}).get("name", ""),
+        "uri": t["uri"],
+        "id": t.get("id", "")
+    } for t in items(data, "tracks", "track")]
+    artists = [{"name": a.get("name", ""), "uri": a["uri"], "id": a.get("id", "")}
+               for a in items(data, "artists", "artist")]
+    playlists = [{
+        "name": p.get("name", ""),
+        "owner": (p.get("owner") or {}).get("display_name", ""),
+        "uri": p["uri"],
+        "id": p.get("id", "")
+    } for p in items(data, "playlists", "playlist")]
+    print(json.dumps({"tracks": tracks, "artists": artists, "playlists": playlists}))
 except Exception:
-    print(json.dumps({"tracks": [], "error": "Spotify returned an unexpected response."}))
+    print(json.dumps({"tracks": [], "artists": [], "playlists": [],
+                      "error": "Spotify returned an unexpected response."}))
 '
 }
 
@@ -519,9 +650,94 @@ done(ok=True, user=str(me.get("display_name") or me.get("id") or ""))
 PY
 }
 
+# ---------------------------------------------------------------------------
+# doctor
+# ---------------------------------------------------------------------------
+WIDGET_ID="io.github.ingermanr.spotify"
+doctor_broken=0
+ok()     { printf '  ✓ %s\n' "$1"; }
+hint()   { printf '  ! %s\n' "$1"; [[ -z "${2:-}" ]] || printf '      %s\n' "$2"; }
+broken() { printf '  ✗ %s\n' "$1"; [[ -z "${2:-}" ]] || printf '      %s\n' "$2"; doctor_broken=1; }
+
+# widget_option <key>: a widget option from the panel's environment, else from
+# `omarchy bar get` when run from a shell. Only its presence is ever shown.
+widget_option() {
+  local env_value="$1" key="$2"
+  if [[ -n "$env_value" ]]; then printf '%s' "$env_value"; return 0; fi
+  command -v omarchy >/dev/null 2>&1 && omarchy bar get "$WIDGET_ID" "$key" 2>/dev/null || true
+}
+
+sp_doctor() {
+  local tool rc=0 mode
+  echo "Playback"
+  if command -v spotify >/dev/null 2>&1; then
+    ok "The Spotify client is installed"
+  else
+    broken "The Spotify client is not installed" "Install the official Spotify client, so that the spotify command exists."
+  fi
+  for tool in gdbus python3; do
+    command -v "$tool" >/dev/null 2>&1 \
+      || broken "$tool is missing" "Install it: gdbus comes with glib2, python3 with python."
+  done
+  # Same test as status: Spotify answers its MPRIS Metadata.
+  if command -v gdbus >/dev/null 2>&1 && [[ -n "$(gdbus call --session --dest "$DBUS_DEST" --object-path "$DBUS_PATH" --method org.freedesktop.DBus.Properties.Get "$DBUS_IFACE" Metadata 2>/dev/null)" ]]; then
+    ok "Spotify is running"
+  else
+    hint "Spotify is not running" "Start it, or click the Spotify icon on the bar."
+  fi
+
+  echo
+  echo "Search, artists and playlists (optional)"
+  for tool in curl jq xdg-open; do
+    command -v "$tool" >/dev/null 2>&1 \
+      || broken "$tool is missing" "Install it: search, artists, playlists and the login need it."
+  done
+
+  SPOTIFY_CLIENT_ID=$(widget_option "$SPOTIFY_CLIENT_ID" spotifyClientId)
+  if [[ -n "$SPOTIFY_CLIENT_ID" ]]; then
+    ok "Spotify Client ID is set"
+  else
+    hint "Spotify Client ID is not set" "Create an app at https://developer.spotify.com/dashboard with the Redirect URI http://127.0.0.1:8888/callback, then run:
+      omarchy bar set $WIDGET_ID spotifyClientId <client-id>"
+  fi
+
+  SPOTIFY_ACCESS_TOKEN=$(widget_option "$SPOTIFY_ACCESS_TOKEN" spotifyAccessToken)
+  if [[ -n "$SPOTIFY_ACCESS_TOKEN" ]]; then
+    hint "Spotify Access Token is set" "It is used instead of the login and stops working when it expires. To use the login, run:
+      omarchy bar set $WIDGET_ID spotifyAccessToken ''"
+  fi
+
+  if [[ ! -f "$LOGIN_FILE" ]]; then
+    hint "Not logged in" "Open the panel and click Log in to Spotify under Playlists."
+    if ! python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 8888))' 2>/dev/null; then
+      hint "Port 8888 is in use" "The login listens there for Spotify's answer: close what uses it first."
+    fi
+  elif mode=$(stat -c %a "$LOGIN_FILE") && (( 8#$mode & 8#077 )); then
+    broken "The login file can be read by other users" "Run: chmod 600 $LOGIN_FILE"
+  else
+    login_access_token >/dev/null || rc=$?
+    case "$rc" in
+      0) ok "Logged in to Spotify (the access token renews on its own)" ;;
+      3) broken "Spotify ended your login" "Log in to Spotify again from the panel, under Playlists." ;;
+      4) hint "Could not reach Spotify to check the login" "Check your connection and run doctor again." ;;
+      *) broken "The saved login is damaged" "Run: $0 logout, then log in again from the panel." ;;
+    esac
+  fi
+  return "$doctor_broken"
+}
+
 sp_logout() {
   rm -f -- "$LOGIN_FILE" "$LOGIN_FILE.lock" "$LOGIN_FILE.tmp"
   echo '{"ok": true}'
+}
+
+# Whether a login is saved: a readable login file with a refresh token.
+sp_login_status() {
+  if [[ -f "$LOGIN_FILE" ]] && jq -e '(.refresh_token // "") != ""' "$LOGIN_FILE" >/dev/null 2>&1; then
+    echo '{"logged_in": true}'
+  else
+    echo '{"logged_in": false}'
+  fi
 }
 
 sp_api_playlists() {
@@ -563,6 +779,56 @@ try:
 except Exception:
     print(json.dumps({"playlists": [], "error": "Spotify returned an unexpected response."}))
 '
+}
+
+# The first songs of a playlist in your library. GET /playlists/{id}/items
+# replaced /playlists/{id}/tracks in February 2026. Spotify documents that it
+# lists the songs of your own playlists only, but it also answers for some
+# playlists you follow, so it decides and a refusal is explained. Removed
+# songs, local files and podcast episodes are left out: they cannot be played
+# from here.
+PLAYLIST_NOT_YOURS="Spotify does not share the songs of this playlist. It only promises them for your own playlists."
+sp_api_playlist_tracks() {
+  local id="${1:-}"
+  [[ -n "$id" ]] || { echo '{"tracks": [], "error": "missing playlist id"}'; return 0; }
+
+  local token rc=0
+  token=$(user_access_token) || rc=$?
+  case "$rc" in
+    0) ;;
+    3) jq -cn --arg e "$LOGIN_EXPIRED" '{tracks: [], error: $e, login: true}'; return 0 ;;
+    4) jq -cn --arg e "$LOGIN_UNREACHABLE" '{tracks: [], error: $e}'; return 0 ;;
+    *) jq -cn --arg e "$PLAYLISTS_NEED_TOKEN" '{tracks: [], error: $e, login: true}'; return 0 ;;
+  esac
+
+  SPOTIFY_BEARER="$token" SPOTIFY_NOT_YOURS="$PLAYLIST_NOT_YOURS" py_api "$id" <<'PY'
+import os, sys
+
+token = os.environ["SPOTIFY_BEARER"]
+url = "https://api.spotify.com/v1/playlists/%s/items?limit=20&additional_types=track" % (
+    urllib.parse.quote(sys.argv[1], safe=""))
+
+tracks, error = [], ""
+try:
+    for entry in api_get(url, token).get("items", []) or []:
+        t = (entry or {}).get("item")
+        if not t or entry.get("is_local") or t.get("type", "track") != "track" or not t.get("uri"):
+            continue
+        tracks.append({
+            "name": t.get("name", ""),
+            "uri": t["uri"],
+            "artist": (t.get("artists") or [{}])[0].get("name", ""),
+            "album": (t.get("album") or {}).get("name", ""),
+            "duration": t.get("duration_ms", 0),
+        })
+except Exception as e:
+    error = os.environ["SPOTIFY_NOT_YOURS"] if getattr(e, "code", None) in (403, 404) else api_error(e)
+
+out = {"tracks": tracks}
+if error:
+    out["error"] = error
+print(json.dumps(out))
+PY
 }
 
 # Resolve the configured favourite artists (SPOTIFY_ARTISTS) to real Spotify
@@ -761,16 +1027,54 @@ except Exception:
   echo "$result"
 }
 
+# Open a Spotify URI in the client (e.g. spotify:track:xxxx), starting
+# Spotify with it when the client is not running.
+open_uri() {
+  local uri="${1:-}"
+  [[ -n "$uri" ]] || return 0
+  if is_running; then
+    gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
+      --method org.mpris.MediaPlayer2.Player.OpenUri "$uri" >/dev/null 2>&1 || true
+  else
+    nohup spotify "$uri" >/dev/null 2>&1 &
+  fi
+}
+
+# Notify the current track: the title as the headline, "artist · album" as the
+# body. Notification bodies may be read as markup, so the body is escaped;
+# `--` keeps a title that looks like an option from being read as one.
+notify_track() {
+  local json title artist album body
+  json=$(dbus_get_metadata 2>/dev/null) || return 0
+  title=$(jq -r '.title // ""' <<<"$json" 2>/dev/null) || return 0
+  [[ -n "$title" ]] || return 0
+  artist=$(jq -r '.artist // ""' <<<"$json")
+  album=$(jq -r '.album // ""' <<<"$json")
+  body="$artist"
+  [[ -n "$album" ]] && body="${body:+$body · }$album"
+  # Quoted replacements: bash 5.2 reads a bare & there as the matched text.
+  body=${body//&/"&amp;"}
+  body=${body//</"&lt;"}
+  body=${body//>/"&gt;"}
+  notify-send -a Spotify -u low -e -t 4000 \
+    -h string:x-canonical-private-synchronous:spotify-track \
+    -- "$title" "$body" >/dev/null 2>&1 || true
+}
+
 # Play a Spotify context (artist/album/playlist) or a single track through the
 # Web API when a user-scoped token is available; otherwise open it in the client.
+# With a track after a playlist or album, playback starts at that song and then
+# goes on through the rest of the context.
 play_uri() {
-  local uri="${1:-}"
+  local uri="${1:-}" start="${2:-}"
   [[ -n "$uri" ]] || return 1
 
   local token
   if token=$(get_access_token) 2>/dev/null && [[ -n "$token" ]]; then
     local body code
-    if [[ "$uri" == spotify:track:* ]]; then
+    if [[ -n "$start" ]]; then
+      body=$(jq -cn --arg c "$uri" --arg t "$start" '{context_uri: $c, offset: {uri: $t}}')
+    elif [[ "$uri" == spotify:track:* ]]; then
       body="{\"uris\": [\"$uri\"]}"
     else
       body="{\"context_uri\": \"$uri\"}"
@@ -781,7 +1085,9 @@ play_uri() {
     [[ "$code" == "204" || "$code" == "200" ]] && return 0
   fi
 
-  # Fallback: open it in the client (the user presses play).
+  # Fallback: open it in the client (the user presses play): the song itself
+  # when one was chosen.
+  [[ -n "$start" ]] && uri="$start"
   if is_running; then
     gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
       --method org.mpris.MediaPlayer2.Player.OpenUri "$uri" >/dev/null 2>&1 || true
@@ -857,10 +1163,17 @@ case "$cmd" in
   volume)
     dbus_nudge_volume "${1:-}"
     ;;
+  shuffle)
+    dbus_toggle_shuffle
+    ;;
+  repeat)
+    dbus_cycle_repeat
+    ;;
   launch)
-    if ! is_running; then
-      nohup spotify >/dev/null 2>&1 &
-    fi
+    launch_hidden
+    ;;
+  show)
+    show_spotify
     ;;
   search)
     # `search -` reads the query from stdin so it stays out of the process argv.
@@ -879,7 +1192,10 @@ case "$cmd" in
     sp_api_artists
     ;;
   play-uri)
-    play_uri "${1:-}"
+    play_uri "${1:-}" "${2:-}"
+    ;;
+  playlist-tracks)
+    sp_api_playlist_tracks "${1:-}"
     ;;
   play-tracks)
     play_tracks "$@"
@@ -896,17 +1212,17 @@ case "$cmd" in
   logout)
     sp_logout
     ;;
+  login-status)
+    sp_login_status
+    ;;
+  doctor)
+    sp_doctor
+    ;;
   open-uri)
-    # Open a Spotify URI in the client (e.g. spotify:track:xxxx)
-    local uri="${1:-}"
-    if [[ -n "$uri" ]]; then
-      if is_running; then
-        gdbus call --session --dest="$DBUS_DEST" --object-path "$DBUS_PATH" \
-          --method org.mpris.MediaPlayer2.Player.OpenUri "$uri" >/dev/null 2>&1 || true
-      else
-        nohup spotify "$uri" >/dev/null 2>&1 &
-      fi
-    fi
+    open_uri "${1:-}"
+    ;;
+  notify-track)
+    notify_track
     ;;
   *)
     echo '{"error": "unknown command"}' >&2
